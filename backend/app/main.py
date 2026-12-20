@@ -1,7 +1,12 @@
-"""FastAPI entrypoint for FosterReport AI."""
+"""FastAPI entrypoint for FosterReport AI.
+
+/api/generate enforces a strict zero-PII GenerateRequest (extra="forbid").
+/api/export-docx merges local personal metadata into the Word template with no AI calls.
+"""
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 
@@ -11,15 +16,17 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 
 from app.docx_service import TEMPLATE_PATH, render_report_docx
-from app.llm_service import LLMServiceError, generate_monthly_report
-from app.schemas import GeneratedReportOutput, ReportInput
+from app.llm_service import LLMServiceError, generate_monthly_narratives
+from app.schemas import ExportDocxRequest, GenerateRequest, NarrativeSectionsOutput
 
 load_dotenv()
 
+logger = logging.getLogger("fosterreport")
+
 app = FastAPI(
     title="FosterReport AI API",
-    description="Transforms brief caregiver notes into formatted ENVIROS Foster Parent Monthly Reports.",
-    version="0.1.0",
+    description="Zero-PII narrative expansion + local ENVIROS .docx report generation.",
+    version="0.2.0",
 )
 
 app.add_middleware(
@@ -48,19 +55,23 @@ def health_check() -> dict:
         "gemini_configured": bool(api_key and api_key != "your_key_here"),
         "gemini_model": model,
         "template_exists": TEMPLATE_PATH.exists(),
+        "zero_pii_generate": True,
     }
 
 
-@app.post("/api/generate", response_model=GeneratedReportOutput)
-def generate_report(payload: ReportInput) -> GeneratedReportOutput:
+@app.post("/api/generate", response_model=NarrativeSectionsOutput)
+def generate_report(payload: GenerateRequest) -> NarrativeSectionsOutput:
+    """Expand strictly anonymized notes into prose using `[CHILD_NAME]` tokens."""
+    logger.info("POST /api/generate accepted zero-PII payload (stage=%s)", payload.child_age_stage)
     try:
-        return generate_monthly_report(payload)
+        return generate_monthly_narratives(payload)
     except LLMServiceError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
 
 
 @app.post("/api/export-docx")
-def export_docx(report: GeneratedReportOutput) -> StreamingResponse:
+def export_docx(report: ExportDocxRequest) -> StreamingResponse:
+    """Populate the ENVIROS Word template locally (never calls Gemini)."""
     try:
         docx_stream = render_report_docx(report)
     except FileNotFoundError as exc:

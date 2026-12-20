@@ -8,7 +8,7 @@ from pathlib import Path
 from docxtpl import DocxTemplate
 
 from app.llm_service import format_family_visits
-from app.schemas import GeneratedReportOutput
+from app.schemas import ExportDocxRequest
 
 TEMPLATE_PATH = Path(__file__).resolve().parent.parent / "templates" / "enviros_template.docx"
 
@@ -18,7 +18,7 @@ def _combine_phone_address(phone: str, address: str) -> str:
     return "\n".join(parts) if parts else "—"
 
 
-def _build_context(report: GeneratedReportOutput) -> dict:
+def _build_context(report: ExportDocxRequest) -> dict:
     appointments_ctx = []
     for appt in report.appointments:
         if any(
@@ -118,7 +118,7 @@ def _build_context(report: GeneratedReportOutput) -> dict:
     }
 
 
-def render_report_docx(report: GeneratedReportOutput) -> BytesIO:
+def render_report_docx(report: ExportDocxRequest) -> BytesIO:
     """Render the populated ENVIROS monthly report into an in-memory BytesIO stream."""
     if not TEMPLATE_PATH.exists():
         raise FileNotFoundError(

@@ -8,6 +8,29 @@ import {
   SAMPLE_PROFILES,
   SAMPLE_TODDLER_REPORT,
 } from "./data/sampleNotes";
+import {
+  formatFamilyVisitsLocal,
+  maskPersonalInfo,
+  restoreChildName,
+} from "./utils/privacyMask";
+
+const NARRATIVE_FIELD_KEYS = [
+  "hygiene",
+  "toileting",
+  "eating_nutrition",
+  "sleeping",
+  "fine_gross_motor",
+  "movement",
+  "communication",
+  "problem_solving",
+  "personal_social",
+  "behaviors",
+  "strengths_achievements",
+  "concerns",
+  "school_daycare",
+  "community_involvement",
+  "indigenous_cultural",
+];
 
 const PROFILES_STORAGE_KEY = "fosterreport_ai_profiles_v1";
 
@@ -139,17 +162,64 @@ export default function App() {
     setIsGenerating(true);
     setMobileView("preview");
     try {
+      // Strictly strip all PII before calling /api/generate
+      const maskConfig = {
+        childName: formData.child_name,
+        caregiverNames: [formData.foster_home_parents, formData.foster_parents_signature_names],
+        workerNames: [formData.support_worker, formData.case_worker],
+      };
+
+      const zeroPiiPayload = {
+        child_age_stage: formData.child_age_stage.trim(),
+        pronouns: formData.pronouns || "they/them",
+      };
+      for (const key of NARRATIVE_FIELD_KEYS) {
+        zeroPiiPayload[key] = maskPersonalInfo(formData[key] || "", maskConfig);
+      }
+
       const response = await fetch("/api/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(formData),
+        body: JSON.stringify(zeroPiiPayload),
       });
 
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {
         throw new Error(data.detail || `Server error (${response.status}).`);
       }
-      setGeneratedReport(data);
+
+      // Restore child name (and generic caregiver/worker refs) locally
+      const restoredNarratives = {};
+      const extraReplacements = {
+        caregiver: formData.foster_home_parents.trim() || "foster caregiver",
+        worker: formData.support_worker.trim() || "support worker",
+      };
+      for (const key of NARRATIVE_FIELD_KEYS) {
+        restoredNarratives[key] = restoreChildName(
+          data[key] || "",
+          formData.child_name,
+          extraReplacements
+        );
+      }
+
+      // Merge locally with personal metadata & exact-copy structured fields
+      setGeneratedReport({
+        month_year: formData.month_year.trim(),
+        child_name: formData.child_name.trim(),
+        child_age_stage: formData.child_age_stage.trim(),
+        foster_home_parents: formData.foster_home_parents.trim(),
+        support_worker: formData.support_worker.trim(),
+        case_worker: formData.case_worker.trim(),
+        ...restoredNarratives,
+        annual_medical_date: formData.annual_medical_date.trim(),
+        annual_dental_date: formData.annual_dental_date.trim(),
+        annual_optical_date: formData.annual_optical_date.trim(),
+        appointments: formData.appointments,
+        family_visits: formatFamilyVisitsLocal(formData.family_visits, formData.month_year),
+        respite_relief: formData.respite_relief,
+        report_date: formData.report_date.trim() || formData.month_year.trim(),
+        foster_parents_signature_names: formData.foster_parents_signature_names.trim(),
+      });
     } catch (err) {
       setErrorBanner(
         err.message ||

@@ -38,6 +38,13 @@
     └── requirements.txt
 ```
 
+### Privacy-by-Design (Zero-PII AI Calls)
+No personal information (names, addresses, phone numbers, dates, appointments, family visits, or respite contacts) is ever sent to the Gemini API:
+1. **Client-Side Masking (`frontend/src/utils/privacyMask.js`)**: Before calling `POST /api/generate`, `maskPersonalInfo()` replaces the child's name/first name with `[CHILD_NAME]` and any typed caregiver/worker names with `[CAREGIVER]` / `[WORKER]`.
+2. **Strict Zero-PII Backend Schema (`GenerateRequest`)**: `POST /api/generate` uses `ConfigDict(extra="forbid")` and accepts **only** `child_age_stage`, `pronouns` (`he/him`, `she/her`, `they/them`), and the 15 anonymized note fields. Passing `child_name`, `month_year`, `appointments`, etc. is rejected with HTTP 422.
+3. **Token-Only Prompting**: Gemini is instructed to refer to the child exclusively using `[CHILD_NAME]` (never Jinja2 `{{ }}` braces) and to never invent names, dates, clinics, addresses, or phone numbers.
+4. **Local Merge & `.docx` Export (`ExportDocxRequest`)**: Right after `/api/generate` returns, the browser locally restores `[CHILD_NAME]` via `restoreChildName()`, formats empty `family_visits` as `NO VISITS FOR THE MONTH OF <MONTH>`, and merges all header metadata, annual dates, appointments, respite entries, and signature fields directly into `POST /api/export-docx` (which never calls Gemini).
+
 ### Exact-Copy & Anti-Hallucination Safeguards
 - AI only generates the 15 narrative sections (`NarrativeSectionsOutput`).
 - Structured fields (`annual_medical_date`, `annual_dental_date`, `annual_optical_date`, `appointments`, `family_visits`, `respite_relief`) pass through deterministically in Python so dates, phone numbers, addresses, and outcomes are never altered.
@@ -94,5 +101,5 @@ Visit `http://localhost:5173`. Vite automatically proxies `/api/*` requests to `
 | Method | Path | Description |
 | --- | --- | --- |
 | `GET` | `/api/health` | Returns API status, Gemini config state, and template presence |
-| `POST` | `/api/generate` | Expands caregiver notes into a complete `GeneratedReportOutput` |
-| `POST` | `/api/export-docx` | Renders `GeneratedReportOutput` into a downloadable `.docx` stream |
+| `POST` | `/api/generate` | Zero-PII endpoint (`GenerateRequest`, `extra="forbid"`) returning `NarrativeSectionsOutput` with `[CHILD_NAME]` tokens |
+| `POST` | `/api/export-docx` | Local-only Word export (`ExportDocxRequest`) — never calls Gemini |

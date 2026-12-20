@@ -5,6 +5,7 @@ import {
   Loader2,
   Plus,
   RotateCcw,
+  ShieldCheck,
   Sparkles,
   Trash2,
 } from "lucide-react";
@@ -141,9 +142,14 @@ export default function ReportForm({
       <CollapsibleSection
         id="metadata"
         title="Report Header & Child Information"
-        description="Required fields calibrate developmental tone and prevent name mix-ups."
+        description="Local only — never sent to AI. Only age/stage and pronouns are sent with masked notes."
         defaultOpen={true}
       >
+        <div className="mb-1 flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-1.5 text-[11px] font-medium text-emerald-800">
+          <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+          <span>Local only — never sent to AI.</span>
+        </div>
+
         <div className="grid gap-3.5 sm:grid-cols-2">
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-700">
@@ -181,7 +187,7 @@ export default function ReportForm({
             )}
           </div>
 
-          <div className="sm:col-span-2">
+          <div>
             <label className="mb-1 block text-xs font-medium text-slate-700">
               Child&apos;s Age / Developmental Stage <span className="text-rose-500">*</span>
             </label>
@@ -197,6 +203,25 @@ export default function ReportForm({
             {validationErrors.child_age_stage && (
               <p className="mt-1 text-xs text-rose-600">{validationErrors.child_age_stage}</p>
             )}
+          </div>
+
+          <div>
+            <label
+              htmlFor="field-pronouns"
+              className="mb-1 block text-xs font-medium text-slate-700"
+            >
+              Pronouns
+            </label>
+            <select
+              id="field-pronouns"
+              value={formData.pronouns || "they/them"}
+              onChange={(e) => onChangeField("pronouns", e.target.value)}
+              className={inputClass}
+            >
+              <option value="they/them">they / them</option>
+              <option value="he/him">he / him</option>
+              <option value="she/her">she / her</option>
+            </select>
           </div>
 
           <div className="sm:col-span-2">

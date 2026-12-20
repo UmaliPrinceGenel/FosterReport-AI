@@ -1,4 +1,8 @@
-"""Gemini structured output service using the official google-genai SDK."""
+"""Gemini structured output service using the official google-genai SDK.
+
+Strictly accepts anonymized GenerateRequest payloads and returns only the
+15 NarrativeSectionsOutput fields using the `[CHILD_NAME]` placeholder token.
+"""
 
 from __future__ import annotations
 
@@ -10,11 +14,7 @@ from google import genai
 from google.genai import errors, types
 
 from app.prompts import SYSTEM_PROMPT, build_user_prompt
-from app.schemas import (
-    GeneratedReportOutput,
-    NarrativeSectionsOutput,
-    ReportInput,
-)
+from app.schemas import GenerateRequest, NarrativeSectionsOutput
 
 load_dotenv()
 
@@ -54,8 +54,14 @@ def _normalize_concerns(raw_input: str, generated: str) -> str:
     return (generated or "").strip() or "NONE"
 
 
-def generate_monthly_report(payload: ReportInput) -> GeneratedReportOutput:
-    """Call Gemini via google-genai with Pydantic structured JSON output."""
+def _normalize_optional(raw_input: str, generated: str) -> str:
+    if not (raw_input or "").strip():
+        return ""
+    return (generated or "").strip()
+
+
+def generate_monthly_narratives(payload: GenerateRequest) -> NarrativeSectionsOutput:
+    """Call Gemini via google-genai with strictly anonymized notes."""
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
 
@@ -121,36 +127,26 @@ def generate_monthly_report(payload: ReportInput) -> GeneratedReportOutput:
     else:
         narratives = NarrativeSectionsOutput.model_validate(parsed)
 
-    report_date = (payload.report_date or "").strip() or payload.month_year.strip()
-
-    return GeneratedReportOutput(
-        month_year=payload.month_year.strip(),
-        child_name=payload.child_name.strip(),
-        child_age_stage=payload.child_age_stage.strip(),
-        foster_home_parents=payload.foster_home_parents.strip(),
-        support_worker=payload.support_worker.strip(),
-        case_worker=payload.case_worker.strip(),
-        hygiene=narratives.hygiene.strip(),
-        toileting=narratives.toileting.strip(),
-        eating_nutrition=narratives.eating_nutrition.strip(),
-        sleeping=narratives.sleeping.strip(),
-        fine_gross_motor=narratives.fine_gross_motor.strip(),
-        movement=narratives.movement.strip(),
-        communication=narratives.communication.strip(),
-        problem_solving=narratives.problem_solving.strip(),
-        personal_social=narratives.personal_social.strip(),
-        behaviors=narratives.behaviors.strip(),
-        strengths_achievements=narratives.strengths_achievements.strip(),
+    return NarrativeSectionsOutput(
+        hygiene=_normalize_optional(payload.hygiene, narratives.hygiene),
+        toileting=_normalize_optional(payload.toileting, narratives.toileting),
+        eating_nutrition=_normalize_optional(payload.eating_nutrition, narratives.eating_nutrition),
+        sleeping=_normalize_optional(payload.sleeping, narratives.sleeping),
+        fine_gross_motor=_normalize_optional(payload.fine_gross_motor, narratives.fine_gross_motor),
+        movement=_normalize_optional(payload.movement, narratives.movement),
+        communication=_normalize_optional(payload.communication, narratives.communication),
+        problem_solving=_normalize_optional(payload.problem_solving, narratives.problem_solving),
+        personal_social=_normalize_optional(payload.personal_social, narratives.personal_social),
+        behaviors=_normalize_optional(payload.behaviors, narratives.behaviors),
+        strengths_achievements=_normalize_optional(
+            payload.strengths_achievements, narratives.strengths_achievements
+        ),
         concerns=_normalize_concerns(payload.concerns, narratives.concerns),
-        school_daycare=narratives.school_daycare.strip(),
-        community_involvement=narratives.community_involvement.strip(),
-        indigenous_cultural=narratives.indigenous_cultural.strip(),
-        annual_medical_date=payload.annual_medical_date.strip(),
-        annual_dental_date=payload.annual_dental_date.strip(),
-        annual_optical_date=payload.annual_optical_date.strip(),
-        appointments=payload.appointments,
-        family_visits=format_family_visits(payload.family_visits, payload.month_year),
-        respite_relief=payload.respite_relief,
-        report_date=report_date,
-        foster_parents_signature_names=payload.foster_parents_signature_names.strip(),
+        school_daycare=_normalize_optional(payload.school_daycare, narratives.school_daycare),
+        community_involvement=_normalize_optional(
+            payload.community_involvement, narratives.community_involvement
+        ),
+        indigenous_cultural=_normalize_optional(
+            payload.indigenous_cultural, narratives.indigenous_cultural
+        ),
     )

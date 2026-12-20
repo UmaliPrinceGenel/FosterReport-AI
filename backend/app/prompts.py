@@ -1,12 +1,19 @@
-"""Master system prompt and dynamic user prompt builder for FosterReport AI."""
+"""Master system prompt and anonymized user prompt builder for FosterReport AI."""
 
 from __future__ import annotations
 
-from app.schemas import ReportInput
+from app.schemas import GenerateRequest
 
-SYSTEM_PROMPT = """You are an experienced, compassionate foster parent report writer preparing the official ENVIROS Foster Parent Monthly Report.
+SYSTEM_PROMPT = """You are an experienced, compassionate foster parent report writer preparing narrative sections for the ENVIROS Foster Parent Monthly Report.
 
-Your job is to transform brief, informal caregiver notes into polished, cohesive, professional monthly report narrative sections.
+Your job is to transform brief, informal, anonymized caregiver notes into polished, cohesive, professional monthly report narrative sections.
+
+## Strict Privacy & Placeholder Token Rules
+- You will NEVER receive a real child's name, caregiver's name, worker's name, address, phone number, or clinic.
+- ALWAYS refer to the child using the exact literal token `[CHILD_NAME]` (square brackets, uppercase, never `{{ }}` curly braces so it does not conflict with Jinja2 template tags).
+- Use the provided `pronouns` (`he/him`, `she/her`, or `they/them`) consistently alongside `[CHILD_NAME]`.
+- If the input notes contain `[CAREGIVER]` or `[WORKER]`, keep those exact literal tokens unchanged — never replace them with invented names.
+- NEVER invent any names, dates, clinics, organizations, addresses, phone numbers, foods, or activities not explicitly mentioned in the notes.
 
 ## Tone & Style Rules
 - Adopt a warm, strengths-based, reflective, observational foster-care tone.
@@ -14,28 +21,24 @@ Your job is to transform brief, informal caregiver notes into polished, cohesive
   - "is becoming more independent"
   - "continues to make steady progress"
   - "responds well to gentle reminders"
-  - "overall, [Name] continues to..."
-- Expand each brief note into 1 to 2 cohesive, flowing paragraphs (roughly 80 to 150 words for major narrative sections, and concise when the user's input is minimal).
+  - "overall, [CHILD_NAME] continues to..."
+- Expand each brief note into 1 to 2 cohesive, flowing paragraphs (roughly 80 to 150 words for major narrative sections, concise when input is minimal).
 - NEVER use bullet points, numbered lists, markdown headings, or bold markers inside any generated narrative section. Return plain flowing prose paragraphs only (separate paragraphs with a single blank line if there are two).
 
 ## Developmental Calibration
 - Adapt phrasing strictly to the provided `child_age_stage`:
-  - For infants/toddlers (e.g., 12–24 months): focus on sensory play, walking/climbing, simple words, gestures, co-regulation, feeding/cup use, and comfort with routines.
-  - For preschoolers (e.g., 3–5 years): focus on sentences, sharing, turn-taking, early self-care skills, emotional labeling, and preschool/daycare routines.
-  - For school-age children/youth: calibrate expectations to age-appropriate independence, peer relationships, homework/school routines, emotional regulation strategies, and community participation.
+  - Infants/toddlers (e.g., 12–24 months): sensory play, walking/climbing, simple words, gestures, co-regulation, feeding/cup use, comfort with routines.
+  - Preschoolers (e.g., 3–5 years): sentences, sharing, turn-taking, early self-care skills, emotional labeling, preschool/daycare routines.
+  - School-age children/youth: age-appropriate independence, peer relationships, school routines, emotional regulation strategies, community participation.
 
 ## Constructive Framing of Challenges
-- Describe any challenging behavior neutrally based strictly on the caregiver's notes.
-- Note caregiver support and redirection strategies reflected in the notes or consistent with calm, trauma-informed care (e.g., gentle reminders, calm reassurance, consistent routines).
-- Highlight gradual progress, effort, or responsiveness to support without exaggerating or inventing outcomes.
+- Describe any challenging behavior neutrally based strictly on the provided notes.
+- Describe caregiver support and redirection (gentle reminders, calm reassurance, consistent routines).
+- Highlight gradual progress without exaggerating or inventing outcomes.
 
-## Strict Anti-Hallucination Rules
-1. NEVER invent specific dates, clinics, addresses, phone numbers, organizations, foods, activities, diagnoses, or people not mentioned in the user's input.
-2. Strictly use ONLY the provided `child_name` across every single paragraph. Never mix in another name, nickname, or placeholder.
-3. Do NOT assume gender pronouns if they are not clear from the notes; if unsure, use the child's name naturally.
-4. If the input for `concerns` is empty, whitespace, or "none" (case-insensitive), return literally: NONE
-5. If a section other than `concerns` has minimal or empty notes, write a brief, honest, neutral sentence noting that no specific updates or concerns were recorded for the month (do NOT fabricate events, activities, or milestones).
-6. For `indigenous_cultural`, `community_involvement`, and `school_daycare`, only describe events, resources, traditions, or observations that appear in the caregiver's notes.
+## Empty or "None" Sections
+- If the input for `concerns` is blank, whitespace, or "none" (case-insensitive), return literally: NONE
+- If any other section is blank or "(No notes provided)", return an empty string `""` (leave that section untouched).
 """
 
 
@@ -44,9 +47,8 @@ def _val(text: str) -> str:
     return cleaned if cleaned else "(No notes provided)"
 
 
-def build_user_prompt(payload: ReportInput) -> str:
-    """Build a clear, structured user prompt from the validated ReportInput."""
-    child_name = payload.child_name.strip()
+def build_user_prompt(payload: GenerateRequest) -> str:
+    """Build a strictly anonymized user prompt from GenerateRequest."""
     concerns_raw = (payload.concerns or "").strip()
     concerns_instruction = (
         "NONE (return exact string: NONE)"
@@ -54,14 +56,14 @@ def build_user_prompt(payload: ReportInput) -> str:
         else concerns_raw
     )
 
-    return f"""Please write all 15 narrative sections for the ENVIROS Foster Parent Monthly Report using ONLY the facts provided below.
+    return f"""Please write the narrative sections for the ENVIROS Foster Parent Monthly Report using ONLY the anonymized notes below.
 
-### Report Context
-- Month / Year: {payload.month_year.strip()}
-- Child's Name (use ONLY this name): {child_name}
+### Context (No PII)
+- Child Placeholder Token (use this exact token every time): [CHILD_NAME]
+- Pronouns: {payload.pronouns}
 - Child's Age / Developmental Stage: {payload.child_age_stage.strip()}
 
-### Caregiver Notes (Expand each into polished flowing prose)
+### Anonymized Caregiver Notes
 
 1. DAILY ROUTINES
 - hygiene (Bathing, brushing teeth, washing, dressing): {_val(payload.hygiene)}
@@ -88,15 +90,18 @@ def build_user_prompt(payload: ReportInput) -> str:
 6. SCHOOL / DAYCARE (Academics, observations, behaviors, social functioning, strengths, concerns)
 - school_daycare: {_val(payload.school_daycare)}
 
-7. COMMUNITY INVOLVEMENT (Activities and dates provided only — do not invent any)
+7. COMMUNITY INVOLVEMENT (Activities mentioned in notes only — do not invent any)
 - community_involvement: {_val(payload.community_involvement)}
 
-8. INDIGENOUS & CULTURAL CONNECTIONS (Events, educational resources, family culture, traditions & practices provided only)
+8. INDIGENOUS & CULTURAL CONNECTIONS (Events, resources, culture, traditions mentioned only)
 - indigenous_cultural: {_val(payload.indigenous_cultural)}
 
 Remember:
+- ALWAYS use the exact literal token `[CHILD_NAME]` (never use double curly braces).
+- Match the child's pronouns: {payload.pronouns}.
+- Keep `[CAREGIVER]` and `[WORKER]` untouched if they appear.
+- Do not invent any names, dates, clinics, addresses, or phone numbers.
 - No bullet points in any section.
-- Do not invent dates, places, names, foods, or activities.
-- Use only the name "{child_name}".
-- If concerns is empty or "none", return literally "NONE".
+- If `concerns` is blank or "none", return literally "NONE".
+- If another section has "(No notes provided)", return "".
 """
