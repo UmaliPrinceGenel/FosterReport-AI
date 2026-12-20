@@ -1,0 +1,32 @@
+# Environment secrets
+.env
+backend/.env
+*.env.local
+
+# Privacy / local sample documents
+*.pdf
+
+# Generated Word outputs (keep the Jinja2 template tracked)
+*.docx
+!backend/templates/enviros_template.docx
+
+# Node / Vite
+node_modules/
+frontend/node_modules/
+frontend/dist/
+.vite/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+backend/.venv/
+venv/
+env/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
