@@ -6,9 +6,10 @@ backend/.env
 # Privacy / local sample documents
 *.pdf
 
-# Generated Word outputs (keep the Jinja2 template tracked)
+# Generated Word outputs & unsanitized local source template
 *.docx
-!backend/templates/enviros_template.docx
+!backend/templates/enviros_clean_template.docx
+backend/templates/template enviros.docx
 
 # Node / Vite
 node_modules/

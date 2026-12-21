@@ -1,11 +1,12 @@
 """Gemini structured output service using the official google-genai SDK.
 
-Strictly accepts anonymized GenerateRequest payloads and returns only the
-15 NarrativeSectionsOutput fields using the `[CHILD_NAME]` placeholder token.
+Strictly accepts anonymized GenerateRequest payloads and returns the
+15 NarrativeSectionsOutput fields plus chosen `style_id` and `style_label`.
 """
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 
@@ -14,9 +15,11 @@ from google import genai
 from google.genai import errors, types
 
 from app.prompts import SYSTEM_PROMPT, build_user_prompt
-from app.schemas import GenerateRequest, NarrativeSectionsOutput
+from app.schemas import GenerateRequest, GenerateResponse, NarrativeSectionsOutput
 
 load_dotenv()
+
+logger = logging.getLogger("fosterreport")
 
 
 class LLMServiceError(Exception):
@@ -26,6 +29,15 @@ class LLMServiceError(Exception):
         super().__init__(message)
         self.message = message
         self.status_code = status_code
+
+
+def _get_temperature() -> float:
+    raw = os.getenv("GEMINI_TEMPERATURE", "0.9").strip()
+    try:
+        temp = float(raw)
+    except ValueError:
+        temp = 0.9
+    return max(0.0, min(1.2, temp))
 
 
 def extract_month_upper(month_year: str) -> str:
@@ -60,10 +72,11 @@ def _normalize_optional(raw_input: str, generated: str) -> str:
     return (generated or "").strip()
 
 
-def generate_monthly_narratives(payload: GenerateRequest) -> NarrativeSectionsOutput:
-    """Call Gemini via google-genai with strictly anonymized notes."""
+def generate_monthly_narratives(payload: GenerateRequest) -> GenerateResponse:
+    """Call Gemini via google-genai with strictly anonymized, style-varied notes."""
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
+    temperature = _get_temperature()
 
     if not api_key or api_key == "your_key_here":
         raise LLMServiceError(
@@ -72,35 +85,52 @@ def generate_monthly_narratives(payload: GenerateRequest) -> NarrativeSectionsOu
         )
 
     client = genai.Client(api_key=api_key)
-    user_prompt = build_user_prompt(payload)
+    user_prompt, selected_style = build_user_prompt(payload)
 
-    try:
-        response = client.models.generate_content(
+    def _call_model(include_temp: bool):
+        cfg_kwargs = dict(
+            system_instruction=SYSTEM_PROMPT,
+            response_mime_type="application/json",
+            response_schema=NarrativeSectionsOutput,
+        )
+        if include_temp:
+            cfg_kwargs["temperature"] = temperature
+        return client.models.generate_content(
             model=model,
             contents=user_prompt,
-            config=types.GenerateContentConfig(
-                system_instruction=SYSTEM_PROMPT,
-                response_mime_type="application/json",
-                response_schema=NarrativeSectionsOutput,
-                temperature=0.4,
-            ),
+            config=types.GenerateContentConfig(**cfg_kwargs),
         )
+
+    try:
+        response = _call_model(include_temp=True)
     except errors.APIError as exc:
+        msg_low = (exc.message or str(exc)).lower()
         code = getattr(exc, "code", None)
-        if code == 429:
+        # Gracefully retry without temperature if a model rejects the parameter
+        if code == 400 and "temperature" in msg_low:
+            logger.warning("Model %s rejected temperature=%.2f; retrying without it.", model, temperature)
+            try:
+                response = _call_model(include_temp=False)
+            except errors.APIError as retry_exc:
+                raise LLMServiceError(
+                    f"Gemini API error ({getattr(retry_exc, 'code', 'unknown')}): {retry_exc.message or str(retry_exc)}",
+                    status_code=502,
+                ) from retry_exc
+        elif code == 429:
             raise LLMServiceError(
                 "Gemini API rate limit reached. Please wait a moment and try again.",
                 status_code=429,
             ) from exc
-        if code in (401, 403):
+        elif code in (401, 403):
             raise LLMServiceError(
                 "Gemini API key was rejected. Please verify GEMINI_API_KEY in backend/.env.",
                 status_code=401,
             ) from exc
-        raise LLMServiceError(
-            f"Gemini API error ({code or 'unknown'}): {exc.message or str(exc)}",
-            status_code=502,
-        ) from exc
+        else:
+            raise LLMServiceError(
+                f"Gemini API error ({code or 'unknown'}): {exc.message or str(exc)}",
+                status_code=502,
+            ) from exc
     except Exception as exc:
         raise LLMServiceError(
             f"Unexpected error while generating report: {exc}",
@@ -127,7 +157,7 @@ def generate_monthly_narratives(payload: GenerateRequest) -> NarrativeSectionsOu
     else:
         narratives = NarrativeSectionsOutput.model_validate(parsed)
 
-    return NarrativeSectionsOutput(
+    return GenerateResponse(
         hygiene=_normalize_optional(payload.hygiene, narratives.hygiene),
         toileting=_normalize_optional(payload.toileting, narratives.toileting),
         eating_nutrition=_normalize_optional(payload.eating_nutrition, narratives.eating_nutrition),
@@ -149,4 +179,6 @@ def generate_monthly_narratives(payload: GenerateRequest) -> NarrativeSectionsOu
         indigenous_cultural=_normalize_optional(
             payload.indigenous_cultural, narratives.indigenous_cultural
         ),
+        style_id=selected_style["id"],
+        style_label=selected_style["label"],
     )

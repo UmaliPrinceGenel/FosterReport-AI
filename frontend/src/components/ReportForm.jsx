@@ -6,16 +6,42 @@ import {
   Plus,
   RotateCcw,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
 } from "lucide-react";
 import {
-  EMPTY_APPOINTMENT,
-  EMPTY_RESPITE,
-  REPORT_SECTIONS_META,
-} from "../data/sampleNotes";
+  AI_HELPER_SETTINGS,
+  HEADER_METADATA_FIELDS,
+  REPORT_SECTIONS,
+  REPORT_TITLE_DIVIDER,
+} from "../data/reportQuestions";
+import { EMPTY_APPOINTMENT, EMPTY_FAMILY_VISIT, EMPTY_RESPITE } from "../data/sampleNotes";
 
-function CollapsibleSection({ id, title, description, defaultOpen = false, badge, children }) {
+function Badge({ label }) {
+  const isLocal = label.toLowerCase().includes("local");
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+        isLocal
+          ? "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/70"
+          : "bg-teal-50 text-teal-800 ring-1 ring-teal-200/70"
+      }`}
+    >
+      {label}
+    </span>
+  );
+}
+
+function CollapsibleSection({
+  id,
+  title,
+  helperText,
+  badge,
+  count,
+  defaultOpen = false,
+  children,
+}) {
   const [open, setOpen] = useState(defaultOpen);
 
   return (
@@ -25,32 +51,35 @@ function CollapsibleSection({ id, title, description, defaultOpen = false, badge
         onClick={() => setOpen((prev) => !prev)}
         aria-expanded={open}
         aria-controls={`section-${id}`}
-        className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition hover:bg-slate-50"
+        className="flex w-full items-start justify-between gap-3 px-4 py-3.5 text-left transition hover:bg-slate-50"
       >
-        <div>
-          <div className="flex items-center gap-2">
-            <h2 className="text-sm font-semibold text-slate-800">{title}</h2>
-            {badge !== undefined && badge > 0 && (
-              <span className="rounded-full bg-teal-100 px-2 py-0.5 text-[11px] font-semibold text-teal-800">
-                {badge}
+        <div className="min-w-0 space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-xs font-semibold leading-snug text-slate-800 sm:text-sm">
+              {title}
+            </h2>
+            {badge && <Badge label={badge} />}
+            {count !== undefined && count > 0 && (
+              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+                {count}
               </span>
             )}
           </div>
-          {description && (
-            <p className="mt-0.5 text-xs text-slate-500">{description}</p>
+          {helperText && (
+            <p className="text-[11px] leading-snug text-slate-500 italic">{helperText}</p>
           )}
         </div>
         {open ? (
-          <ChevronUp className="h-4 w-4 shrink-0 text-slate-400" />
+          <ChevronUp className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />
         ) : (
-          <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" />
+          <ChevronDown className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />
         )}
       </button>
 
       {open && (
         <div
           id={`section-${id}`}
-          className="border-t border-slate-100 px-4 py-4 space-y-4"
+          className="space-y-4 border-t border-slate-100 px-4 py-4"
         >
           {children}
         </div>
@@ -66,6 +95,7 @@ export default function ReportForm({
   formData,
   onChangeField,
   onChangeAppointments,
+  onChangeFamilyVisits,
   onChangeRespite,
   onGenerate,
   onLoadSample,
@@ -86,6 +116,22 @@ export default function ReportForm({
 
   const handleRemoveAppointment = (idx) => {
     onChangeAppointments(formData.appointments.filter((_, i) => i !== idx));
+  };
+
+  const handleFamilyVisitField = (idx, key, value) => {
+    const current = Array.isArray(formData.family_visits) ? formData.family_visits : [];
+    const next = current.map((row, i) => (i === idx ? { ...row, [key]: value } : row));
+    onChangeFamilyVisits(next);
+  };
+
+  const handleAddFamilyVisit = () => {
+    const current = Array.isArray(formData.family_visits) ? formData.family_visits : [];
+    onChangeFamilyVisits([...current, { ...EMPTY_FAMILY_VISIT }]);
+  };
+
+  const handleRemoveFamilyVisit = (idx) => {
+    const current = Array.isArray(formData.family_visits) ? formData.family_visits : [];
+    onChangeFamilyVisits(current.filter((_, i) => i !== idx));
   };
 
   const handleRespiteField = (idx, key, value) => {
@@ -115,7 +161,7 @@ export default function ReportForm({
         <div>
           <h1 className="text-base font-semibold text-slate-800">Caregiver Notes Input</h1>
           <p className="text-xs text-slate-500">
-            Enter short, casual notes — FosterReport AI expands them into polished monthly prose.
+            Exact ENVIROS template order &amp; questions. Short notes expand into polished prose.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -138,447 +184,513 @@ export default function ReportForm({
         </div>
       </div>
 
-      {/* Header Metadata */}
+      {/* App-Only AI Helper Bar (clearly separated from printed report fields) */}
+      <div className="rounded-xl border border-teal-200/80 bg-teal-50/50 p-4 shadow-sm">
+        <div className="mb-3 flex items-center gap-2">
+          <SlidersHorizontal className="h-4 w-4 text-teal-700" />
+          <h2 className="text-xs font-semibold uppercase tracking-wide text-teal-900">
+            {AI_HELPER_SETTINGS.title}
+          </h2>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          {AI_HELPER_SETTINGS.fields.map((field) => (
+            <div key={field.key} className={field.span === 2 ? "sm:col-span-2" : ""}>
+              <label
+                htmlFor={`field-${field.key}`}
+                className="mb-1 block text-xs font-medium text-teal-950"
+              >
+                {field.label} {field.required && <span className="text-rose-500">*</span>}
+              </label>
+              {field.type === "select" ? (
+                <select
+                  id={`field-${field.key}`}
+                  value={formData[field.key] || "they/them"}
+                  onChange={(e) => onChangeField(field.key, e.target.value)}
+                  className={inputClass}
+                >
+                  {field.options.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <>
+                  <input
+                    id={`field-${field.key}`}
+                    type="text"
+                    value={formData[field.key]}
+                    onChange={(e) => onChangeField(field.key, e.target.value)}
+                    placeholder={field.placeholder}
+                    className={`${inputClass} ${
+                      validationErrors[field.key]
+                        ? "border-rose-400 focus:border-rose-500 focus:ring-rose-500/20"
+                        : ""
+                    }`}
+                  />
+                  {validationErrors[field.key] && (
+                    <p className="mt-1 text-xs text-rose-600">{validationErrors[field.key]}</p>
+                  )}
+                </>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Header Metadata (Local only — never sent to AI) */}
       <CollapsibleSection
         id="metadata"
-        title="Report Header & Child Information"
-        description="Local only — never sent to AI. Only age/stage and pronouns are sent with masked notes."
+        title="Report Header Metadata"
+        badge="Local only"
         defaultOpen={true}
       >
-        <div className="mb-1 flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-1.5 text-[11px] font-medium text-emerald-800">
+        <div className="flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-1.5 text-[11px] font-medium text-emerald-800">
           <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
           <span>Local only — never sent to AI.</span>
         </div>
 
         <div className="grid gap-3.5 sm:grid-cols-2">
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">
-              Month / Year <span className="text-rose-500">*</span>
-            </label>
-            <input
-              type="text"
-              value={formData.month_year}
-              onChange={(e) => onChangeField("month_year", e.target.value)}
-              placeholder="e.g., October 2026"
-              className={`${inputClass} ${
-                validationErrors.month_year ? "border-rose-400 focus:border-rose-500 focus:ring-rose-500/20" : ""
-              }`}
-            />
-            {validationErrors.month_year && (
-              <p className="mt-1 text-xs text-rose-600">{validationErrors.month_year}</p>
-            )}
-          </div>
-
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">
-              Child&apos;s Name <span className="text-rose-500">*</span>
-            </label>
-            <input
-              type="text"
-              value={formData.child_name}
-              onChange={(e) => onChangeField("child_name", e.target.value)}
-              placeholder="First name or placeholder alias"
-              className={`${inputClass} ${
-                validationErrors.child_name ? "border-rose-400 focus:border-rose-500 focus:ring-rose-500/20" : ""
-              }`}
-            />
-            {validationErrors.child_name && (
-              <p className="mt-1 text-xs text-rose-600">{validationErrors.child_name}</p>
-            )}
-          </div>
-
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">
-              Child&apos;s Age / Developmental Stage <span className="text-rose-500">*</span>
-            </label>
-            <input
-              type="text"
-              value={formData.child_age_stage}
-              onChange={(e) => onChangeField("child_age_stage", e.target.value)}
-              placeholder='e.g., "17 months / toddler" or "4 years / preschooler"'
-              className={`${inputClass} ${
-                validationErrors.child_age_stage ? "border-rose-400 focus:border-rose-500 focus:ring-rose-500/20" : ""
-              }`}
-            />
-            {validationErrors.child_age_stage && (
-              <p className="mt-1 text-xs text-rose-600">{validationErrors.child_age_stage}</p>
-            )}
-          </div>
-
-          <div>
-            <label
-              htmlFor="field-pronouns"
-              className="mb-1 block text-xs font-medium text-slate-700"
+          {HEADER_METADATA_FIELDS.map((field) => (
+            <div
+              key={field.key}
+              className={field.span === 2 ? "sm:col-span-2" : ""}
             >
-              Pronouns
-            </label>
-            <select
-              id="field-pronouns"
-              value={formData.pronouns || "they/them"}
-              onChange={(e) => onChangeField("pronouns", e.target.value)}
-              className={inputClass}
-            >
-              <option value="they/them">they / them</option>
-              <option value="he/him">he / him</option>
-              <option value="she/her">she / her</option>
-            </select>
-          </div>
-
-          <div className="sm:col-span-2">
-            <label className="mb-1 block text-xs font-medium text-slate-700">
-              Foster Home / Foster Parents
-            </label>
-            <input
-              type="text"
-              value={formData.foster_home_parents}
-              onChange={(e) => onChangeField("foster_home_parents", e.target.value)}
-              placeholder="e.g., Jordan Sample & Taylor Example"
-              className={inputClass}
-            />
-          </div>
-
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">
-              Support Worker
-            </label>
-            <input
-              type="text"
-              value={formData.support_worker}
-              onChange={(e) => onChangeField("support_worker", e.target.value)}
-              placeholder="Support worker name"
-              className={inputClass}
-            />
-          </div>
-
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">
-              Case Worker
-            </label>
-            <input
-              type="text"
-              value={formData.case_worker}
-              onChange={(e) => onChangeField("case_worker", e.target.value)}
-              placeholder="Case worker name"
-              className={inputClass}
-            />
-          </div>
-        </div>
-      </CollapsibleSection>
-
-      {/* Narrative Groups (1–8) */}
-      {REPORT_SECTIONS_META.map((group, groupIndex) => (
-        <CollapsibleSection
-          key={group.id}
-          id={group.id}
-          title={group.title}
-          description={group.description}
-          defaultOpen={groupIndex === 0}
-        >
-          {group.fields.map((field) => (
-            <div key={field.key}>
               <label
                 htmlFor={`field-${field.key}`}
-                className="mb-1 block text-xs font-medium text-slate-700"
+                className="mb-1 block text-xs font-semibold text-slate-700"
               >
-                {field.label}
+                {field.label} {field.required && <span className="text-rose-500">*</span>}
               </label>
-              <textarea
+              <input
                 id={`field-${field.key}`}
-                rows={3}
+                type="text"
                 value={formData[field.key]}
                 onChange={(e) => onChangeField(field.key, e.target.value)}
                 placeholder={field.placeholder}
-                className={`${inputClass} resize-y`}
+                className={`${inputClass} ${
+                  validationErrors[field.key]
+                    ? "border-rose-400 focus:border-rose-500 focus:ring-rose-500/20"
+                    : ""
+                }`}
               />
+              {validationErrors[field.key] && (
+                <p className="mt-1 text-xs text-rose-600">{validationErrors[field.key]}</p>
+              )}
             </div>
           ))}
-        </CollapsibleSection>
-      ))}
-
-      {/* Structured / Exact-Copy Sections */}
-      <CollapsibleSection
-        id="medical-appointments"
-        title="9. Annual Health Dates & Appointments"
-        description="Exact-copy fields — dates, contacts, and outcomes are never altered by AI."
-        defaultOpen={false}
-        badge={formData.appointments.length}
-      >
-        <div className="grid gap-3 sm:grid-cols-3">
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">
-              Annual Medical Date
-            </label>
-            <input
-              type="text"
-              value={formData.annual_medical_date}
-              onChange={(e) => onChangeField("annual_medical_date", e.target.value)}
-              placeholder="YYYY-MM-DD"
-              className={inputClass}
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">
-              Annual Dental Date
-            </label>
-            <input
-              type="text"
-              value={formData.annual_dental_date}
-              onChange={(e) => onChangeField("annual_dental_date", e.target.value)}
-              placeholder="YYYY-MM-DD"
-              className={inputClass}
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">
-              Annual Optical Date
-            </label>
-            <input
-              type="text"
-              value={formData.annual_optical_date}
-              onChange={(e) => onChangeField("annual_optical_date", e.target.value)}
-              placeholder="YYYY-MM-DD"
-              className={inputClass}
-            />
-          </div>
         </div>
+      </CollapsibleSection>
 
-        <div className="space-y-3 pt-1">
-          <div className="flex items-center justify-between">
-            <p className="text-xs font-semibold text-slate-700">Appointments Log</p>
-            <button
-              type="button"
-              onClick={handleAddAppointment}
-              className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1 text-xs font-semibold text-teal-800 transition hover:bg-teal-100"
+      {/* Visual Document Title Divider (matches template layout) */}
+      <div className="flex items-center gap-3 py-1" aria-hidden="true">
+        <div className="h-px flex-1 bg-slate-300" />
+        <span className="text-sm font-bold tracking-tight text-slate-800">
+          {REPORT_TITLE_DIVIDER}
+        </span>
+        <div className="h-px flex-1 bg-slate-300" />
+      </div>
+
+      {/* Sections 1–12 in exact ENVIROS document order */}
+      {REPORT_SECTIONS.map((section) => {
+        if (section.kind === "narrative-group") {
+          return (
+            <CollapsibleSection
+              key={section.id}
+              id={section.id}
+              title={section.heading}
+              helperText={section.helperText}
+              badge={section.badge}
+              defaultOpen={section.id === "routines"}
             >
-              <Plus className="h-3.5 w-3.5" />
-              Add Appointment
-            </button>
-          </div>
+              {section.fields.map((field) => (
+                <div key={field.key}>
+                  <label
+                    htmlFor={`field-${field.key}`}
+                    className="mb-1 block text-xs font-medium text-slate-800"
+                  >
+                    {field.label}
+                  </label>
+                  <textarea
+                    id={`field-${field.key}`}
+                    rows={field.rows || 3}
+                    value={formData[field.key]}
+                    onChange={(e) => onChangeField(field.key, e.target.value)}
+                    placeholder={field.placeholder}
+                    className={`${inputClass} resize-y`}
+                  />
+                </div>
+              ))}
+            </CollapsibleSection>
+          );
+        }
 
-          {formData.appointments.length === 0 && (
-            <p className="rounded-lg border border-dashed border-slate-200 px-3 py-4 text-center text-xs text-slate-400">
-              No appointments added yet. Click &ldquo;Add Appointment&rdquo; if needed.
-            </p>
-          )}
-
-          {formData.appointments.map((appt, idx) => (
-            <div
-              key={idx}
-              className="rounded-lg border border-slate-200 bg-slate-50/60 p-3 space-y-2.5"
+        if (section.kind === "narrative-single") {
+          const field = section.fields[0];
+          return (
+            <CollapsibleSection
+              key={section.id}
+              id={section.id}
+              title={section.heading}
+              helperText={section.helperText}
+              badge={section.badge}
+              defaultOpen={false}
             >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-600">
-                  Appointment #{idx + 1}
-                </span>
+              <div>
+                <label
+                  htmlFor={`field-${field.key}`}
+                  className="mb-1 block text-xs font-medium text-slate-700"
+                >
+                  {field.label}
+                </label>
+                {field.helperText && (
+                  <p className="mb-1.5 text-[11px] italic text-slate-500">
+                    {field.helperText}
+                  </p>
+                )}
+                <textarea
+                  id={`field-${field.key}`}
+                  rows={field.rows || 3}
+                  value={formData[field.key]}
+                  onChange={(e) => onChangeField(field.key, e.target.value)}
+                  placeholder={field.placeholder}
+                  className={`${inputClass} resize-y`}
+                />
+              </div>
+            </CollapsibleSection>
+          );
+        }
+
+        if (section.kind === "appointments") {
+          return (
+            <CollapsibleSection
+              key={section.id}
+              id={section.id}
+              title={section.heading}
+              badge={section.badge}
+              count={formData.appointments.length}
+              defaultOpen={false}
+            >
+              <div className="grid gap-3 sm:grid-cols-3">
+                {section.annualFields.map((field) => (
+                  <div key={field.key}>
+                    <label
+                      htmlFor={`field-${field.key}`}
+                      className="mb-1 block text-[11px] font-semibold text-slate-700"
+                    >
+                      {field.label}
+                    </label>
+                    <input
+                      id={`field-${field.key}`}
+                      type="text"
+                      value={formData[field.key]}
+                      onChange={(e) => onChangeField(field.key, e.target.value)}
+                      placeholder={field.placeholder}
+                      className={inputClass}
+                    />
+                  </div>
+                ))}
+              </div>
+
+              <div className="space-y-3 border-t border-slate-100 pt-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-bold text-slate-800">{section.subheading}</p>
+                    <p className="text-[11px] text-slate-500">{section.subheadingHelper}</p>
+                    <p className="mt-0.5 text-[11px] italic text-slate-400">
+                      {section.slotHint}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleAddAppointment}
+                    className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1 text-xs font-semibold text-teal-800 transition hover:bg-teal-100"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Add Appointment
+                  </button>
+                </div>
+
+                {formData.appointments.length === 0 && (
+                  <p className="rounded-lg border border-dashed border-slate-200 px-3 py-4 text-center text-xs text-slate-400">
+                    No appointments added. All 5 standard slots will remain blank in the .docx.
+                  </p>
+                )}
+
+                {formData.appointments.map((appt, idx) => (
+                  <div
+                    key={idx}
+                    className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50/60 p-3"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-slate-700">
+                        Appointment Slot #{idx + 1}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveAppointment(idx)}
+                        className="inline-flex items-center gap-1 text-xs text-slate-400 transition hover:text-rose-600"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Remove
+                      </button>
+                    </div>
+                    <div className="grid gap-2.5 sm:grid-cols-2">
+                      {section.slotFields.map((sf) => (
+                        <div key={sf.key} className={sf.span === 2 ? "sm:col-span-2" : ""}>
+                          <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                            {sf.label}
+                          </label>
+                          {sf.type === "textarea" ? (
+                            <textarea
+                              rows={2}
+                              value={appt[sf.key] || ""}
+                              onChange={(e) =>
+                                handleAppointmentField(idx, sf.key, e.target.value)
+                              }
+                              placeholder={sf.placeholder}
+                              className={inputClass}
+                            />
+                          ) : (
+                            <input
+                              type="text"
+                              value={appt[sf.key] || ""}
+                              onChange={(e) =>
+                                handleAppointmentField(idx, sf.key, e.target.value)
+                              }
+                              placeholder={sf.placeholder}
+                              className={inputClass}
+                            />
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </CollapsibleSection>
+          );
+        }
+
+        if (section.kind === "family-visits") {
+          const visitEntries = Array.isArray(formData.family_visits)
+            ? formData.family_visits
+            : [];
+          const monthUpper =
+            (formData.month_year || "").trim().match(/^([A-Za-z]+)/)?.[1]?.toUpperCase() ||
+            "[MONTH]";
+          const countHint =
+            visitEntries.length === 0
+              ? `0 visits -> outputs "Date: NO VISITS FOR THE MONTH OF ${monthUpper}"`
+              : `${visitEntries.length} ${
+                  visitEntries.length === 1 ? "visit" : "visits"
+                } -> outputs "${visitEntries.length} ${
+                  visitEntries.length === 1 ? "VISIT" : "VISITS"
+                } FOR THE MONTH OF ${monthUpper}"`;
+
+          return (
+            <CollapsibleSection
+              key={section.id}
+              id={section.id}
+              title={section.heading}
+              badge={section.badge}
+              count={visitEntries.length}
+              defaultOpen={false}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="rounded-md bg-slate-100 px-2.5 py-1 text-[11px] font-medium text-slate-600">
+                  {countHint}
+                </p>
                 <button
                   type="button"
-                  onClick={() => handleRemoveAppointment(idx)}
-                  className="inline-flex items-center gap-1 text-xs text-slate-400 transition hover:text-rose-600"
+                  onClick={handleAddFamilyVisit}
+                  className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1 text-xs font-semibold text-teal-800 transition hover:bg-teal-100"
                 >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  Remove
+                  <Plus className="h-3.5 w-3.5" />
+                  Add Family Visit
                 </button>
               </div>
-              <div className="grid gap-2.5 sm:grid-cols-2">
-                <input
-                  type="text"
-                  value={appt.date}
-                  onChange={(e) => handleAppointmentField(idx, "date", e.target.value)}
-                  placeholder="Date (e.g., 2026-10-12)"
-                  className={inputClass}
-                />
-                <input
-                  type="text"
-                  value={appt.name}
-                  onChange={(e) => handleAppointmentField(idx, "name", e.target.value)}
-                  placeholder="Clinic / Provider Name"
-                  className={inputClass}
-                />
-                <input
-                  type="text"
-                  value={appt.phone}
-                  onChange={(e) => handleAppointmentField(idx, "phone", e.target.value)}
-                  placeholder="Phone (e.g., 555-0142)"
-                  className={inputClass}
-                />
-                <input
-                  type="text"
-                  value={appt.address}
-                  onChange={(e) => handleAppointmentField(idx, "address", e.target.value)}
-                  placeholder="Address"
-                  className={inputClass}
-                />
-                <input
-                  type="text"
-                  value={appt.appointment_type}
-                  onChange={(e) =>
-                    handleAppointmentField(idx, "appointment_type", e.target.value)
-                  }
-                  placeholder="Type (e.g., Well-Child Checkup)"
-                  className={`${inputClass} sm:col-span-2`}
-                />
-                <textarea
-                  rows={2}
-                  value={appt.results_comments}
-                  onChange={(e) =>
-                    handleAppointmentField(idx, "results_comments", e.target.value)
-                  }
-                  placeholder="Results / Comments"
-                  className={`${inputClass} sm:col-span-2`}
-                />
-              </div>
-            </div>
-          ))}
-        </div>
-      </CollapsibleSection>
 
-      {/* Family Visits & Respite */}
-      <CollapsibleSection
-        id="visits-respite"
-        title="10–11. Family Visits & Respite / Relief"
-        description="Blank family visits automatically output: NO VISITS FOR THE MONTH OF [MONTH]."
-        defaultOpen={false}
-        badge={formData.respite_relief.length}
-      >
-        <div>
-          <label className="mb-1 block text-xs font-medium text-slate-700">
-            10. Family Visits
-          </label>
-          <textarea
-            rows={2}
-            value={formData.family_visits}
-            onChange={(e) => onChangeField("family_visits", e.target.value)}
-            placeholder="Leave blank or enter 'none' if no visits occurred this month..."
-            className={inputClass}
-          />
-        </div>
+              {visitEntries.length === 0 && (
+                <p className="rounded-lg border border-dashed border-slate-200 px-3 py-4 text-center text-xs text-slate-400">
+                  {section.emptyHint}
+                </p>
+              )}
 
-        <div className="space-y-3 pt-1">
-          <div className="flex items-center justify-between">
-            <p className="text-xs font-semibold text-slate-700">11. Respite / Relief Care</p>
-            <button
-              type="button"
-              onClick={handleAddRespite}
-              className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1 text-xs font-semibold text-teal-800 transition hover:bg-teal-100"
+              {visitEntries.map((visit, idx) => (
+                <div
+                  key={idx}
+                  className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50/60 p-3"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-slate-700">
+                      Family Visit #{idx + 1}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveFamilyVisit(idx)}
+                      className="inline-flex items-center gap-1 text-xs text-slate-400 transition hover:text-rose-600"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Remove
+                    </button>
+                  </div>
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    {section.cardFields.map((cf) => (
+                      <div key={cf.key} className={cf.span === 2 ? "sm:col-span-2" : ""}>
+                        <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                          {cf.label}
+                        </label>
+                        {cf.type === "textarea" ? (
+                          <textarea
+                            rows={2}
+                            value={visit[cf.key] || ""}
+                            onChange={(e) =>
+                              handleFamilyVisitField(idx, cf.key, e.target.value)
+                            }
+                            placeholder={cf.placeholder}
+                            className={inputClass}
+                          />
+                        ) : (
+                          <input
+                            type="text"
+                            value={visit[cf.key] || ""}
+                            onChange={(e) =>
+                              handleFamilyVisitField(idx, cf.key, e.target.value)
+                            }
+                            placeholder={cf.placeholder}
+                            className={inputClass}
+                          />
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </CollapsibleSection>
+          );
+        }
+
+        if (section.kind === "respite") {
+          return (
+            <CollapsibleSection
+              key={section.id}
+              id={section.id}
+              title={section.heading}
+              badge={section.badge}
+              count={formData.respite_relief.length}
+              defaultOpen={false}
             >
-              <Plus className="h-3.5 w-3.5" />
-              Add Respite Entry
-            </button>
-          </div>
-
-          {formData.respite_relief.length === 0 && (
-            <p className="rounded-lg border border-dashed border-slate-200 px-3 py-4 text-center text-xs text-slate-400">
-              No respite / relief care entries added.
-            </p>
-          )}
-
-          {formData.respite_relief.map((entry, idx) => (
-            <div
-              key={idx}
-              className="rounded-lg border border-slate-200 bg-slate-50/60 p-3 space-y-2.5"
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-600">
-                  Respite Entry #{idx + 1}
-                </span>
+              <div className="flex justify-end">
                 <button
                   type="button"
-                  onClick={() => handleRemoveRespite(idx)}
-                  className="inline-flex items-center gap-1 text-xs text-slate-400 transition hover:text-rose-600"
+                  onClick={handleAddRespite}
+                  className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1 text-xs font-semibold text-teal-800 transition hover:bg-teal-100"
                 >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  Remove
+                  <Plus className="h-3.5 w-3.5" />
+                  Add Respite/Relief Entry
                 </button>
               </div>
-              <div className="grid gap-2.5 sm:grid-cols-2">
-                <input
-                  type="text"
-                  value={entry.date}
-                  onChange={(e) => handleRespiteField(idx, "date", e.target.value)}
-                  placeholder="Date (e.g., 2026-10-18)"
-                  className={inputClass}
-                />
-                <input
-                  type="text"
-                  value={entry.schedule_details}
-                  onChange={(e) =>
-                    handleRespiteField(idx, "schedule_details", e.target.value)
-                  }
-                  placeholder="Schedule details (times / overnight)"
-                  className={inputClass}
-                />
-                <input
-                  type="text"
-                  value={entry.provider_name}
-                  onChange={(e) => handleRespiteField(idx, "provider_name", e.target.value)}
-                  placeholder="Provider Name"
-                  className={inputClass}
-                />
-                <input
-                  type="text"
-                  value={entry.phone}
-                  onChange={(e) => handleRespiteField(idx, "phone", e.target.value)}
-                  placeholder="Phone (e.g., 555-0199)"
-                  className={inputClass}
-                />
-                <input
-                  type="text"
-                  value={entry.address}
-                  onChange={(e) => handleRespiteField(idx, "address", e.target.value)}
-                  placeholder="Address"
-                  className={`${inputClass} sm:col-span-2`}
-                />
-                <textarea
-                  rows={2}
-                  value={entry.behaviors_noted}
-                  onChange={(e) =>
-                    handleRespiteField(idx, "behaviors_noted", e.target.value)
-                  }
-                  placeholder="Behaviors noted during respite"
-                  className={`${inputClass} sm:col-span-2`}
-                />
-              </div>
-            </div>
-          ))}
-        </div>
-      </CollapsibleSection>
 
-      {/* Footer / Signature */}
-      <CollapsibleSection
-        id="footer"
-        title="Report Date & Signatures"
-        description="Defaults report date to Month / Year if left blank."
-        defaultOpen={false}
-      >
-        <div className="grid gap-3.5 sm:grid-cols-2">
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">
-              Report Date
-            </label>
-            <input
-              type="text"
-              value={formData.report_date}
-              onChange={(e) => onChangeField("report_date", e.target.value)}
-              placeholder="Defaults to Month / Year"
-              className={inputClass}
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">
-              Foster Parent(s) Signature Name(s)
-            </label>
-            <input
-              type="text"
-              value={formData.foster_parents_signature_names}
-              onChange={(e) =>
-                onChangeField("foster_parents_signature_names", e.target.value)
-              }
-              placeholder="e.g., Jordan Sample & Taylor Example"
-              className={inputClass}
-            />
-          </div>
-        </div>
-      </CollapsibleSection>
+              {formData.respite_relief.length === 0 && (
+                <p className="rounded-lg border border-dashed border-slate-200 px-3 py-4 text-center text-xs text-slate-400">
+                  No respite/relief entries added (outputs NONE in the .docx).
+                </p>
+              )}
+
+              {formData.respite_relief.map((entry, idx) => (
+                <div
+                  key={idx}
+                  className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50/60 p-3"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-slate-700">
+                      Respite/Relief Entry #{idx + 1}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveRespite(idx)}
+                      className="inline-flex items-center gap-1 text-xs text-slate-400 transition hover:text-rose-600"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Remove
+                    </button>
+                  </div>
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    {section.cardFields.map((cf) => (
+                      <div key={cf.key} className={cf.span === 2 ? "sm:col-span-2" : ""}>
+                        <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                          {cf.label}
+                        </label>
+                        {cf.type === "textarea" ? (
+                          <textarea
+                            rows={2}
+                            value={entry[cf.key] || ""}
+                            onChange={(e) =>
+                              handleRespiteField(idx, cf.key, e.target.value)
+                            }
+                            placeholder={cf.placeholder}
+                            className={inputClass}
+                          />
+                        ) : (
+                          <input
+                            type="text"
+                            value={entry[cf.key] || ""}
+                            onChange={(e) =>
+                              handleRespiteField(idx, cf.key, e.target.value)
+                            }
+                            placeholder={cf.placeholder}
+                            className={inputClass}
+                          />
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </CollapsibleSection>
+          );
+        }
+
+        if (section.kind === "footer") {
+          return (
+            <CollapsibleSection
+              key={section.id}
+              id={section.id}
+              title={section.heading}
+              badge={section.badge}
+              defaultOpen={false}
+            >
+              <div className="grid gap-3.5 sm:grid-cols-2">
+                {section.fields.map((field) => (
+                  <div key={field.key}>
+                    <label
+                      htmlFor={`field-${field.key}`}
+                      className="mb-1 block text-xs font-semibold text-slate-700"
+                    >
+                      {field.label}
+                    </label>
+                    <input
+                      id={`field-${field.key}`}
+                      type="text"
+                      value={formData[field.key]}
+                      onChange={(e) => onChangeField(field.key, e.target.value)}
+                      placeholder={field.placeholder}
+                      className={inputClass}
+                    />
+                  </div>
+                ))}
+              </div>
+              <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-500">
+                {section.signatureNote}
+              </p>
+            </CollapsibleSection>
+          );
+        }
+
+        return null;
+      })}
 
       {/* Primary Submit */}
       <div className="sticky bottom-4 z-10 pt-1">

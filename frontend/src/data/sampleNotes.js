@@ -1,6 +1,7 @@
 /**
  * Synthetic placeholder data ONLY — safe for public GitHub portfolio repos.
  * Contains no real names, addresses, phone numbers, or case details.
+ * Keys align directly with `frontend/src/data/reportQuestions.js`.
  */
 
 export const EMPTY_APPOINTMENT = {
@@ -10,6 +11,13 @@ export const EMPTY_APPOINTMENT = {
   address: "",
   appointment_type: "",
   results_comments: "",
+};
+
+export const EMPTY_FAMILY_VISIT = {
+  date: "",
+  visit_with: "",
+  location: "",
+  behaviors_upon_return: "",
 };
 
 export const EMPTY_RESPITE = {
@@ -22,39 +30,52 @@ export const EMPTY_RESPITE = {
 };
 
 export const INITIAL_FORM_DATA = {
-  month_year: "",
-  child_name: "",
+  // App-only AI settings
   child_age_stage: "",
   pronouns: "they/them",
+  preferred_name: "",
+
+  // Header metadata (Local only)
+  month_year: "",
+  child_name: "",
   foster_home_parents: "",
   support_worker: "",
   case_worker: "",
 
+  // Section 1: Routines
   hygiene: "",
   toileting: "",
   eating_nutrition: "",
   sleeping: "",
 
+  // Section 2: Developmental
   fine_gross_motor: "",
   movement: "",
   communication: "",
   problem_solving: "",
   personal_social: "",
 
+  // Sections 3–5
   behaviors: "",
   strengths_achievements: "",
   concerns: "",
-  school_daycare: "",
-  community_involvement: "",
-  indigenous_cultural: "",
 
+  // Section 6: Appointments (Local only)
   annual_medical_date: "",
   annual_dental_date: "",
   annual_optical_date: "",
   appointments: [],
-  family_visits: "",
+
+  // Sections 7–9
+  school_daycare: "",
+  community_involvement: "",
+  indigenous_cultural: "",
+
+  // Sections 10–11 (Local only)
+  family_visits: [],
   respite_relief: [],
 
+  // Section 12: Footer (Local only)
   report_date: "",
   foster_parents_signature_names: "",
 };
@@ -69,8 +90,8 @@ export const SAMPLE_PROFILES = [
     foster_parents_signature_names: "Jordan Sample & Taylor Example",
     default_respite: [
       {
-        date: "2026-10-18",
-        schedule_details: "Saturday 10:00 AM – Sunday 2:00 PM (Overnight)",
+        date: "DECEMBER 19, 2026",
+        schedule_details: "Day and night in the house of foster parent.",
         provider_name: "Riverview Respite Home (Demo)",
         phone: "555-0199",
         address: "420 Example Avenue, Sampletown, AB",
@@ -81,10 +102,11 @@ export const SAMPLE_PROFILES = [
 ];
 
 export const SAMPLE_TODDLER_REPORT = {
-  month_year: "October 2026",
-  child_name: "Sam",
   child_age_stage: "17 months / toddler",
   pronouns: "they/them",
+
+  month_year: "December 2026",
+  child_name: "Sam",
   foster_home_parents: "Jordan Sample & Taylor Example",
   support_worker: "Casey Placeholder",
   case_worker: "Morgan Demo",
@@ -114,19 +136,13 @@ export const SAMPLE_TODDLER_REPORT = {
   strengths_achievements:
     "walking confidently on uneven outdoor grass, trying to use a spoon independently, and learning new gestures/words every week. transitions from bath to bedtime are much smoother now.",
   concerns: "none",
-  school_daycare:
-    "attends early learning drop-in program twice a week for 2 hrs. staff say Sam enjoys the water table and music circle. initially clung at drop-off but settles within 5-10 minutes.",
-  community_involvement:
-    "went to the public library toddler storytime on Oct 8 and Oct 22. visited the neighborhood park twice a week for swings and leaf collecting.",
-  indigenous_cultural:
-    "read two Indigenous picture books borrowed from the library focusing on animals and nature. listened to gentle drumming music during quiet play.",
 
   annual_medical_date: "2026-06-15",
   annual_dental_date: "2026-09-10",
   annual_optical_date: "Not yet scheduled (routine check recommended at 24 months)",
   appointments: [
     {
-      date: "2026-10-12",
+      date: "2026-12-12",
       name: "Oakwood Community Clinic (Demo)",
       phone: "555-0142",
       address: "100 Placeholder Street, Sampletown, AB",
@@ -134,11 +150,32 @@ export const SAMPLE_TODDLER_REPORT = {
       results_comments: "Growth and development tracking steadily; follow-up scheduled in 6 months.",
     },
   ],
-  family_visits: "",
+
+  school_daycare:
+    "attends early learning drop-in program twice a week for 2 hrs. staff say Sam enjoys the water table and music circle. initially clung at drop-off but settles within 5-10 minutes.",
+  community_involvement:
+    "went to the public library toddler storytime on December 8, 2026 and December 22, 2026. visited the neighborhood park twice a week for swings.",
+  indigenous_cultural:
+    "read two Indigenous picture books borrowed from the library focusing on animals and nature. listened to gentle drumming music during quiet play.",
+
+  family_visits: [
+    {
+      date: "December 10, 2026 (2:00 PM – 4:00 PM)",
+      visit_with: "Biological family (Demo)",
+      location: "Community Family Centre (Demo)",
+      behaviors_upon_return: "Happy and settled; transitioned smoothly back to evening routine.",
+    },
+    {
+      date: "December 24, 2026 (10:00 AM – 12:00 PM)",
+      visit_with: "Grandparents (Demo)",
+      location: "House of Family (Demo)",
+      behaviors_upon_return: "Cheerful and relaxed after returning home.",
+    },
+  ],
   respite_relief: [
     {
-      date: "2026-10-18",
-      schedule_details: "Saturday 10:00 AM – Sunday 2:00 PM (Overnight)",
+      date: "DECEMBER 19, 2026",
+      schedule_details: "Day and night in the house of foster parent.",
       provider_name: "Riverview Respite Home (Demo)",
       phone: "555-0199",
       address: "420 Example Avenue, Sampletown, AB",
@@ -146,59 +183,6 @@ export const SAMPLE_TODDLER_REPORT = {
     },
   ],
 
-  report_date: "October 31, 2026",
+  report_date: "December 31, 2026",
   foster_parents_signature_names: "Jordan Sample & Taylor Example",
 };
-
-export const REPORT_SECTIONS_META = [
-  {
-    id: "routines",
-    title: "1. Daily Routines",
-    description: "Brief notes on hygiene, toileting, nutrition, and sleep.",
-    fields: [
-      { key: "hygiene", label: "Hygiene", placeholder: "Bathing, brushing teeth, washing, dressing..." },
-      { key: "toileting", label: "Toileting", placeholder: "Diapers, pull-ups, bed wetting, rashes, accidents..." },
-      { key: "eating_nutrition", label: "Eating & Nutrition", placeholder: "Formula feeding, meals, nutritional routines..." },
-      { key: "sleeping", label: "Sleeping", placeholder: "Bedtime, sleep duration, napping..." },
-    ],
-  },
-  {
-    id: "developmental",
-    title: "2. Developmental Progress",
-    description: "Language will automatically calibrate to the child's age / stage.",
-    fields: [
-      { key: "fine_gross_motor", label: "Fine & Gross Motor", placeholder: "Feeding self, holding utensils/bottle, grasping crayons/toys..." },
-      { key: "movement", label: "Movement", placeholder: "Rolling, crawling, sitting, walking..." },
-      { key: "communication", label: "Communication", placeholder: "Talking, verbal sounds, non-verbal and body language..." },
-      { key: "problem_solving", label: "Problem Solving & Regulation", placeholder: "Dysregulation, calming strategies, curiosity..." },
-      { key: "personal_social", label: "Personal-Social", placeholder: "Interactions with others, relationship building..." },
-    ],
-  },
-  {
-    id: "narrative-core",
-    title: "3–5. Behaviors, Strengths & Concerns",
-    description: "Positive moments, challenges (framed constructively), and any concerns.",
-    fields: [
-      { key: "behaviors", label: "3. Behaviors (Home & Community)", placeholder: "Positive + challenging behaviors, areas of strength and concern..." },
-      { key: "strengths_achievements", label: "4. Strengths & Achievements", placeholder: "Milestones, proud moments, progress this month..." },
-      { key: "concerns", label: "5. Concerns", placeholder: "Leave blank or type 'none' to output NONE..." },
-    ],
-  },
-  {
-    id: "context",
-    title: "6–8. School, Community & Culture",
-    description: "Only activities, dates, and cultural connections entered here will appear.",
-    fields: [
-      { key: "school_daycare", label: "6. School / Daycare", placeholder: "Academics, observations, behaviors, social functioning, strengths, concerns..." },
-      { key: "community_involvement", label: "7. Community Involvement", placeholder: "Outings, programs, library visits, dates provided..." },
-      { key: "indigenous_cultural", label: "8. Indigenous & Cultural Connections", placeholder: "Events, educational resources, family culture, traditions & practices..." },
-    ],
-  },
-];
-
-export const ALL_PREVIEW_NARRATIVE_FIELDS = REPORT_SECTIONS_META.flatMap((group) =>
-  group.fields.map((field) => ({
-    ...field,
-    groupTitle: group.title,
-  }))
-);

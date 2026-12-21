@@ -8,29 +8,17 @@ import {
   SAMPLE_PROFILES,
   SAMPLE_TODDLER_REPORT,
 } from "./data/sampleNotes";
+import { NARRATIVE_FIELD_KEYS } from "./data/reportQuestions";
 import {
-  formatFamilyVisitsLocal,
+  maskDates,
   maskPersonalInfo,
   restoreChildName,
 } from "./utils/privacyMask";
-
-const NARRATIVE_FIELD_KEYS = [
-  "hygiene",
-  "toileting",
-  "eating_nutrition",
-  "sleeping",
-  "fine_gross_motor",
-  "movement",
-  "communication",
-  "problem_solving",
-  "personal_social",
-  "behaviors",
-  "strengths_achievements",
-  "concerns",
-  "school_daycare",
-  "community_involvement",
-  "indigenous_cultural",
-];
+import {
+  computeOverlapScore,
+  extractGenericFingerprint,
+  getDiversityPayload,
+} from "./utils/styleDiversity";
 
 const PROFILES_STORAGE_KEY = "fosterreport_ai_profiles_v1";
 
@@ -50,6 +38,8 @@ export default function App() {
   const [activeProfileId, setActiveProfileId] = useState("");
   const [formData, setFormData] = useState(INITIAL_FORM_DATA);
   const [generatedReport, setGeneratedReport] = useState(null);
+  const [lastReportSnapshot, setLastReportSnapshot] = useState(null);
+  const [overlapInfo, setOverlapInfo] = useState(null);
   const [isGenerating, setIsGenerating] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [errorBanner, setErrorBanner] = useState("");
@@ -127,6 +117,9 @@ export default function App() {
     setFormData({
       ...SAMPLE_TODDLER_REPORT,
       appointments: SAMPLE_TODDLER_REPORT.appointments.map((a) => ({ ...a })),
+      family_visits: Array.isArray(SAMPLE_TODDLER_REPORT.family_visits)
+        ? SAMPLE_TODDLER_REPORT.family_visits.map((v) => ({ ...v }))
+        : [],
       respite_relief: SAMPLE_TODDLER_REPORT.respite_relief.map((r) => ({ ...r })),
     });
     setValidationErrors({});
@@ -152,7 +145,9 @@ export default function App() {
     return Object.keys(errors).length === 0;
   };
 
-  const handleGenerate = async () => {
+  const handleGenerate = async (options = {}) => {
+    const excludeStyleId =
+      typeof options.excludeStyleId === "string" ? options.excludeStyleId : "";
     setErrorBanner("");
     if (!validate()) {
       setErrorBanner("Please fill in the required header fields highlighted below.");
@@ -165,16 +160,22 @@ export default function App() {
       // Strictly strip all PII before calling /api/generate
       const maskConfig = {
         childName: formData.child_name,
+        preferredName: formData.preferred_name,
         caregiverNames: [formData.foster_home_parents, formData.foster_parents_signature_names],
         workerNames: [formData.support_worker, formData.case_worker],
       };
 
+      const diversityControls = getDiversityPayload(excludeStyleId);
       const zeroPiiPayload = {
         child_age_stage: formData.child_age_stage.trim(),
         pronouns: formData.pronouns || "they/them",
+        ...diversityControls,
       };
+      const dateMap = {};
       for (const key of NARRATIVE_FIELD_KEYS) {
-        zeroPiiPayload[key] = maskPersonalInfo(formData[key] || "", maskConfig);
+        const nameMasked = maskPersonalInfo(formData[key] || "", maskConfig);
+        const { maskedText } = maskDates(nameMasked, dateMap);
+        zeroPiiPayload[key] = maskedText;
       }
 
       const response = await fetch("/api/generate", {
@@ -188,15 +189,36 @@ export default function App() {
         throw new Error(data.detail || `Server error (${response.status}).`);
       }
 
-      // Restore child name (and generic caregiver/worker refs) locally
+      // Record strictly allowlisted generic stock phrase fingerprint locally
+      const rawNarratives = {};
+      for (const key of NARRATIVE_FIELD_KEYS) {
+        rawNarratives[key] = data[key] || "";
+      }
+      extractGenericFingerprint(rawNarratives, data.style_id || "");
+
+      // Compute local 4-gram wording overlap vs. previous generated report in this session
+      if (lastReportSnapshot) {
+        const overlap = computeOverlapScore(rawNarratives, lastReportSnapshot, [
+          formData.child_name,
+          formData.preferred_name,
+        ]);
+        setOverlapInfo(overlap);
+      } else {
+        setOverlapInfo(null);
+      }
+      setLastReportSnapshot(rawNarratives);
+
+      // Restore narrative first/preferred name, generic caregiver/worker refs, and [DATE_n] tokens locally
       const restoredNarratives = {};
       const extraReplacements = {
+        preferredName: formData.preferred_name,
         caregiver: formData.foster_home_parents.trim() || "foster caregiver",
         worker: formData.support_worker.trim() || "support worker",
+        dateMap,
       };
       for (const key of NARRATIVE_FIELD_KEYS) {
         restoredNarratives[key] = restoreChildName(
-          data[key] || "",
+          rawNarratives[key],
           formData.child_name,
           extraReplacements
         );
@@ -211,11 +233,13 @@ export default function App() {
         support_worker: formData.support_worker.trim(),
         case_worker: formData.case_worker.trim(),
         ...restoredNarratives,
+        style_id: data.style_id || "",
+        style_label: data.style_label || "",
         annual_medical_date: formData.annual_medical_date.trim(),
         annual_dental_date: formData.annual_dental_date.trim(),
         annual_optical_date: formData.annual_optical_date.trim(),
         appointments: formData.appointments,
-        family_visits: formatFamilyVisitsLocal(formData.family_visits, formData.month_year),
+        family_visits: Array.isArray(formData.family_visits) ? formData.family_visits : [],
         respite_relief: formData.respite_relief,
         report_date: formData.report_date.trim() || formData.month_year.trim(),
         foster_parents_signature_names: formData.foster_parents_signature_names.trim(),
@@ -366,6 +390,7 @@ export default function App() {
               formData={formData}
               onChangeField={handleFieldChange}
               onChangeAppointments={(rows) => handleFieldChange("appointments", rows)}
+              onChangeFamilyVisits={(rows) => handleFieldChange("family_visits", rows)}
               onChangeRespite={(rows) => handleFieldChange("respite_relief", rows)}
               onGenerate={handleGenerate}
               onLoadSample={handleLoadSample}
@@ -380,6 +405,10 @@ export default function App() {
               report={generatedReport}
               onUpdateField={handleUpdatePreviewField}
               onDownloadDocx={handleDownloadDocx}
+              onRegenerateDifferent={() =>
+                handleGenerate({ excludeStyleId: generatedReport?.style_id || "" })
+              }
+              overlapInfo={overlapInfo}
               isExporting={isExporting}
               isGenerating={isGenerating}
             />

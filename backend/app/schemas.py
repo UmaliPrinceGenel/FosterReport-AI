@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class AppointmentEntry(BaseModel):
@@ -31,6 +31,13 @@ class RespiteEntry(BaseModel):
     phone: str = ""
     address: str = ""
     behaviors_noted: str = ""
+
+
+class FamilyVisitEntry(BaseModel):
+    date: str = ""
+    visit_with: str = ""
+    location: str = ""
+    behaviors_upon_return: str = ""
 
 
 class GenerateRequest(BaseModel):
@@ -64,9 +71,42 @@ class GenerateRequest(BaseModel):
     community_involvement: str = ""
     indigenous_cultural: str = ""
 
+    # Optional zero-PII variation controls (backward-compatible defaults)
+    variation_seed: str | None = Field(default=None, max_length=64)
+    recent_style_ids: list[str] = Field(default_factory=list, max_length=5)
+    avoid_phrases: list[str] = Field(default_factory=list, max_length=30)
+
+    @field_validator("recent_style_ids")
+    @classmethod
+    def _validate_style_ids(cls, values: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for item in values:
+            val = (item or "").strip()
+            if not val:
+                continue
+            if len(val) > 48:
+                raise ValueError("style_id entries must be short identifiers (<= 48 chars).")
+            cleaned.append(val)
+        return cleaned[:5]
+
+    @field_validator("avoid_phrases")
+    @classmethod
+    def _validate_avoid_phrases(cls, values: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for item in values:
+            val = (item or "").strip()
+            if not val:
+                continue
+            if len(val) > 80:
+                raise ValueError(
+                    "avoid_phrases entries must be short generic stock phrases (<= 80 chars)."
+                )
+            cleaned.append(val)
+        return cleaned[:30]
+
 
 class NarrativeSectionsOutput(BaseModel):
-    """Structured JSON schema returned by Gemini and POST /api/generate."""
+    """Structured JSON schema returned by Gemini (15 narrative fields only)."""
 
     hygiene: str
     toileting: str
@@ -83,6 +123,13 @@ class NarrativeSectionsOutput(BaseModel):
     school_daycare: str
     community_involvement: str
     indigenous_cultural: str
+
+
+class GenerateResponse(NarrativeSectionsOutput):
+    """Response returned by POST /api/generate (includes chosen style metadata)."""
+
+    style_id: str
+    style_label: str
 
 
 class ExportDocxRequest(BaseModel):
@@ -118,7 +165,7 @@ class ExportDocxRequest(BaseModel):
     annual_dental_date: str = ""
     annual_optical_date: str = ""
     appointments: list[AppointmentEntry] = Field(default_factory=list)
-    family_visits: str = ""
+    family_visits: list[FamilyVisitEntry] = Field(default_factory=list)
     respite_relief: list[RespiteEntry] = Field(default_factory=list)
 
     # Footer

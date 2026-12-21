@@ -15,9 +15,9 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 
-from app.docx_service import TEMPLATE_PATH, render_report_docx
+from app.docx_service import render_report_docx, resolve_template_path
 from app.llm_service import LLMServiceError, generate_monthly_narratives
-from app.schemas import ExportDocxRequest, GenerateRequest, NarrativeSectionsOutput
+from app.schemas import ExportDocxRequest, GenerateRequest, GenerateResponse
 
 load_dotenv()
 
@@ -54,13 +54,13 @@ def health_check() -> dict:
         "status": "ok",
         "gemini_configured": bool(api_key and api_key != "your_key_here"),
         "gemini_model": model,
-        "template_exists": TEMPLATE_PATH.exists(),
+        "template_exists": resolve_template_path() is not None,
         "zero_pii_generate": True,
     }
 
 
-@app.post("/api/generate", response_model=NarrativeSectionsOutput)
-def generate_report(payload: GenerateRequest) -> NarrativeSectionsOutput:
+@app.post("/api/generate", response_model=GenerateResponse)
+def generate_report(payload: GenerateRequest) -> GenerateResponse:
     """Expand strictly anonymized notes into prose using `[CHILD_NAME]` tokens."""
     logger.info("POST /api/generate accepted zero-PII payload (stage=%s)", payload.child_age_stage)
     try:
@@ -75,7 +75,7 @@ def export_docx(report: ExportDocxRequest) -> StreamingResponse:
     try:
         docx_stream = render_report_docx(report)
     except FileNotFoundError as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Failed to build .docx file: {exc}") from exc
 
