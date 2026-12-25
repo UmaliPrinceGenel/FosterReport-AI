@@ -1,6 +1,18 @@
 import { useEffect, useState } from "react";
-import { AlertCircle, CheckCircle2, ClipboardCheck, ShieldCheck } from "lucide-react";
+import {
+  AlertCircle,
+  ClipboardCheck,
+  Columns2,
+  Download,
+  Eye,
+  FileEdit,
+  Loader2,
+  RotateCcw,
+  Sparkles,
+  X,
+} from "lucide-react";
 import ProfileBar from "./components/ProfileBar";
+import FormSidebar from "./components/FormSidebar";
 import ReportForm from "./components/ReportForm";
 import ReportPreview from "./components/ReportPreview";
 import {
@@ -9,6 +21,7 @@ import {
   SAMPLE_TODDLER_REPORT,
 } from "./data/sampleNotes";
 import { NARRATIVE_FIELD_KEYS } from "./data/reportQuestions";
+import { SECTION_ID_TO_TAB } from "./data/formTabs";
 import {
   maskDates,
   maskPersonalInfo,
@@ -44,7 +57,8 @@ export default function App() {
   const [isExporting, setIsExporting] = useState(false);
   const [errorBanner, setErrorBanner] = useState("");
   const [validationErrors, setValidationErrors] = useState({});
-  const [mobileView, setMobileView] = useState("form");
+  const [viewMode, setViewMode] = useState("edit"); // "edit" | "split" | "preview"
+  const [activeTab, setActiveTab] = useState("setup");
   const [backendStatus, setBackendStatus] = useState(null);
 
   useEffect(() => {
@@ -115,7 +129,9 @@ export default function App() {
 
   const handleLoadSample = () => {
     setFormData({
+      ...INITIAL_FORM_DATA,
       ...SAMPLE_TODDLER_REPORT,
+      preferred_name: SAMPLE_TODDLER_REPORT.preferred_name || "",
       appointments: SAMPLE_TODDLER_REPORT.appointments.map((a) => ({ ...a })),
       family_visits: Array.isArray(SAMPLE_TODDLER_REPORT.family_visits)
         ? SAMPLE_TODDLER_REPORT.family_visits.map((v) => ({ ...v }))
@@ -132,6 +148,7 @@ export default function App() {
     setValidationErrors({});
     setErrorBanner("");
     setActiveProfileId("");
+    setActiveTab("setup");
   };
 
   const validate = () => {
@@ -150,12 +167,17 @@ export default function App() {
       typeof options.excludeStyleId === "string" ? options.excludeStyleId : "";
     setErrorBanner("");
     if (!validate()) {
-      setErrorBanner("Please fill in the required header fields highlighted below.");
+      setErrorBanner("Please fill in the required Setup & Header fields highlighted below.");
+      setActiveTab("setup");
+      if (viewMode === "preview") setViewMode("edit");
       return;
     }
 
     setIsGenerating(true);
-    setMobileView("preview");
+    if (viewMode === "edit") {
+      setViewMode(window.innerWidth >= 1024 ? "split" : "preview");
+    }
+
     try {
       // Strictly strip all PII before calling /api/generate
       const maskConfig = {
@@ -249,7 +271,7 @@ export default function App() {
         err.message ||
           "Could not reach the backend API. Make sure FastAPI is running on http://localhost:8000."
       );
-      setMobileView("form");
+      if (window.innerWidth < 1024) setViewMode("edit");
     } finally {
       setIsGenerating(false);
     }
@@ -257,6 +279,14 @@ export default function App() {
 
   const handleUpdatePreviewField = (key, value) => {
     setGeneratedReport((prev) => (prev ? { ...prev, [key]: value } : prev));
+  };
+
+  const handleJumpToSection = (sectionId) => {
+    const targetTab = SECTION_ID_TO_TAB[sectionId] || "setup";
+    setActiveTab(targetTab);
+    if (viewMode === "preview") {
+      setViewMode(window.innerWidth >= 1024 ? "split" : "edit");
+    }
   };
 
   const handleDownloadDocx = async () => {
@@ -293,114 +323,228 @@ export default function App() {
     }
   };
 
+  const showFormArea = viewMode === "edit" || viewMode === "split";
+  const showPreviewArea = viewMode === "split" || viewMode === "preview";
+
+  const statusDotTitle = backendStatus
+    ? backendStatus.gemini_configured
+      ? `API Ready (${backendStatus.gemini_model})`
+      : "Set GEMINI_API_KEY in backend/.env"
+    : "Local synthetic-data mode";
+
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-800">
-      {/* Top Navbar */}
-      <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
+    <div className="flex min-h-screen flex-col bg-slate-50 text-slate-800 lg:h-screen lg:overflow-hidden">
+      {/* Slim Top Header Bar (~56px) */}
+      <header className="z-30 shrink-0 border-b border-slate-200 bg-white">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 lg:h-14 lg:flex-nowrap lg:px-4 lg:py-0">
+          {/* Left: Title + Compact Profiles Popover */}
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-teal-700 text-white shadow-sm">
-              <ClipboardCheck className="h-5 w-5" />
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-teal-700 text-white shadow-xs">
+              <ClipboardCheck className="h-4 w-4" />
             </div>
-            <div>
-              <h1 className="text-base font-bold leading-tight text-slate-900">
+            <div className="flex items-center gap-2">
+              <h1 className="whitespace-nowrap text-sm font-bold leading-none text-slate-900">
                 FosterReport AI
               </h1>
-              <p className="text-[11px] text-slate-500">
-                ENVIROS Foster Parent Monthly Report Generator
-              </p>
+              <span
+                title={statusDotTitle}
+                className={`h-2 w-2 shrink-0 rounded-full ${
+                  backendStatus?.gemini_configured
+                    ? "bg-emerald-500"
+                    : backendStatus
+                      ? "bg-amber-400"
+                      : "bg-slate-300"
+                }`}
+              />
+            </div>
+
+            <div className="pl-1">
+              <ProfileBar
+                profiles={profiles}
+                activeProfileId={activeProfileId}
+                onSelectProfile={handleSelectProfile}
+                onSaveProfile={handleSaveProfile}
+                onDeleteProfile={handleDeleteProfile}
+              />
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
-            {backendStatus ? (
-              <span
-                className={`hidden items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium sm:inline-flex ${
-                  backendStatus.gemini_configured
-                    ? "bg-emerald-50 text-emerald-700"
-                    : "bg-amber-50 text-amber-700"
-                }`}
-              >
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                {backendStatus.gemini_configured
-                  ? `API Ready (${backendStatus.gemini_model})`
-                  : "Set GEMINI_API_KEY in backend/.env"}
-              </span>
-            ) : (
-              <span className="hidden items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-medium text-slate-500 sm:inline-flex">
-                <ShieldCheck className="h-3.5 w-3.5" />
-                Synthetic Data Only
-              </span>
-            )}
+          {/* Center: Segmented Mode Toggle */}
+          <div
+            role="tablist"
+            aria-label="Workspace layout mode"
+            className="order-3 flex w-full items-center rounded-lg border border-slate-200 bg-slate-100/80 p-0.5 sm:w-auto lg:order-2"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === "edit"}
+              onClick={() => setViewMode("edit")}
+              className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-md px-3 py-1 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 sm:flex-initial ${
+                viewMode === "edit"
+                  ? "bg-white text-teal-800 shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <FileEdit className="h-3.5 w-3.5" />
+              Edit Form
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === "split"}
+              onClick={() => setViewMode("split")}
+              className={`hidden items-center justify-center gap-1.5 rounded-md px-3 py-1 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 lg:inline-flex ${
+                viewMode === "split"
+                  ? "bg-white text-teal-800 shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <Columns2 className="h-3.5 w-3.5" />
+              Split View
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === "preview"}
+              onClick={() => setViewMode("preview")}
+              className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-md px-3 py-1 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 sm:flex-initial ${
+                viewMode === "preview"
+                  ? "bg-white text-teal-800 shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <Eye className="h-3.5 w-3.5" />
+              Preview Report
+            </button>
+          </div>
+
+          {/* Right: Action Buttons */}
+          <div className="order-2 flex items-center gap-1.5 lg:order-3">
+            <button
+              type="button"
+              onClick={handleLoadSample}
+              title="Load synthetic sample report"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition hover:border-teal-200 hover:bg-teal-50 hover:text-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-teal-700" />
+              <span className="hidden xl:inline">Load Sample</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleReset}
+              title="Clear form"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span className="hidden xl:inline">Clear</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleGenerate()}
+              disabled={isGenerating}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-teal-700 px-3 text-xs font-semibold text-white shadow-xs transition hover:bg-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 disabled:cursor-not-allowed disabled:opacity-65"
+            >
+              {isGenerating ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <span className="hidden sm:inline">Generating...</span>
+                </>
+              ) : (
+                <>
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>Generate Report</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleDownloadDocx}
+              disabled={!generatedReport || isExporting}
+              title={
+                generatedReport
+                  ? "Download ENVIROS .docx report"
+                  : "Generate a report first to download .docx"
+              }
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-slate-900 px-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {isExporting ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Download className="h-3.5 w-3.5" />
+              )}
+              <span className="hidden sm:inline">Download .docx</span>
+            </button>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-7xl px-4 py-5 sm:px-6 space-y-4">
-        {/* Saved Profiles */}
-        <ProfileBar
-          profiles={profiles}
-          activeProfileId={activeProfileId}
-          onSelectProfile={handleSelectProfile}
-          onSaveProfile={handleSaveProfile}
-          onDeleteProfile={handleDeleteProfile}
-        />
-
-        {/* Error Banner */}
-        {errorBanner && (
-          <div
-            role="alert"
-            className="flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"
-          >
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+      {/* Compact Dismissible Error Banner */}
+      {errorBanner && (
+        <div
+          role="alert"
+          className="flex shrink-0 items-center justify-between gap-2 border-b border-rose-200 bg-rose-50 px-4 py-2 text-xs text-rose-800"
+        >
+          <div className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
             <p>{errorBanner}</p>
           </div>
-        )}
-
-        {/* Mobile View Toggle */}
-        <div className="flex rounded-xl border border-slate-200 bg-white p-1 shadow-sm lg:hidden">
           <button
             type="button"
-            onClick={() => setMobileView("form")}
-            className={`flex-1 rounded-lg py-2 text-xs font-semibold transition ${
-              mobileView === "form"
-                ? "bg-teal-700 text-white"
-                : "text-slate-600 hover:bg-slate-50"
-            }`}
+            onClick={() => setErrorBanner("")}
+            aria-label="Dismiss error"
+            className="rounded-md p-1 text-rose-500 transition hover:bg-rose-100 hover:text-rose-700"
           >
-            Input Notes
-          </button>
-          <button
-            type="button"
-            onClick={() => setMobileView("preview")}
-            className={`flex-1 rounded-lg py-2 text-xs font-semibold transition ${
-              mobileView === "preview"
-                ? "bg-teal-700 text-white"
-                : "text-slate-600 hover:bg-slate-50"
-            }`}
-          >
-            Preview &amp; Export
+            <X className="h-3.5 w-3.5" />
           </button>
         </div>
+      )}
 
-        {/* Two-column Workspace */}
-        <div className="grid gap-6 lg:grid-cols-2 lg:items-start">
-          <div className={mobileView === "form" ? "block" : "hidden lg:block"}>
-            <ReportForm
+      {/* Main Full-Viewport Body */}
+      <main className="flex min-h-0 flex-1 flex-col lg:flex-row lg:overflow-hidden">
+        {showFormArea && (
+          <>
+            <FormSidebar
+              activeTab={activeTab}
+              onSelectTab={setActiveTab}
               formData={formData}
-              onChangeField={handleFieldChange}
-              onChangeAppointments={(rows) => handleFieldChange("appointments", rows)}
-              onChangeFamilyVisits={(rows) => handleFieldChange("family_visits", rows)}
-              onChangeRespite={(rows) => handleFieldChange("respite_relief", rows)}
-              onGenerate={handleGenerate}
-              onLoadSample={handleLoadSample}
-              onReset={handleReset}
-              isGenerating={isGenerating}
               validationErrors={validationErrors}
             />
-          </div>
 
-          <div className={mobileView === "preview" ? "block" : "hidden lg:block"}>
+            <section
+              aria-label="Report form workspace"
+              className={`flex min-h-0 min-w-0 flex-1 flex-col lg:overflow-hidden ${
+                viewMode === "split" ? "lg:flex-[1.08]" : ""
+              }`}
+            >
+              <ReportForm
+                formData={formData}
+                activeTab={activeTab}
+                onChangeTab={setActiveTab}
+                viewMode={viewMode}
+                onChangeField={handleFieldChange}
+                onChangeAppointments={(rows) => handleFieldChange("appointments", rows)}
+                onChangeFamilyVisits={(rows) => handleFieldChange("family_visits", rows)}
+                onChangeRespite={(rows) => handleFieldChange("respite_relief", rows)}
+                onGenerate={() => handleGenerate()}
+                validationErrors={validationErrors}
+              />
+            </section>
+          </>
+        )}
+
+        {showPreviewArea && (
+          <section
+            aria-label="Report preview workspace"
+            className={`min-h-0 min-w-0 flex-1 lg:overflow-hidden ${
+              viewMode === "split"
+                ? "hidden border-t border-slate-200 lg:block lg:flex-[0.92] lg:border-l lg:border-t-0"
+                : "block"
+            }`}
+          >
             <ReportPreview
               report={generatedReport}
               onUpdateField={handleUpdatePreviewField}
@@ -408,21 +552,15 @@ export default function App() {
               onRegenerateDifferent={() =>
                 handleGenerate({ excludeStyleId: generatedReport?.style_id || "" })
               }
+              onJumpToSection={handleJumpToSection}
+              onLoadSample={handleLoadSample}
               overlapInfo={overlapInfo}
               isExporting={isExporting}
               isGenerating={isGenerating}
             />
-          </div>
-        </div>
+          </section>
+        )}
       </main>
-
-      <footer className="mt-10 border-t border-slate-200 bg-white py-4">
-        <div className="mx-auto max-w-7xl px-4 text-center text-xs text-slate-500 sm:px-6">
-          Privacy Notice: Demo profiles and sample notes use{" "}
-          <span className="font-medium text-slate-700">synthetic placeholder data only</span>.
-          Profiles are stored locally in your browser via <code>localStorage</code>.
-        </div>
-      </footer>
     </div>
   );
 }
