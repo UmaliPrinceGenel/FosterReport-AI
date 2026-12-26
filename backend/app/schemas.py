@@ -10,9 +10,33 @@ Privacy-by-Design:
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+OutputLength = Literal["auto", "short", "medium", "long"]
+ModelRole = Literal["primary", "fallback"]
+ThinkingLevelOption = Literal["low", "medium", "high"]
+
+KNOWN_NARRATIVE_KEYS: frozenset[str] = frozenset(
+    {
+        "hygiene",
+        "toileting",
+        "eating_nutrition",
+        "sleeping",
+        "fine_gross_motor",
+        "movement",
+        "communication",
+        "problem_solving",
+        "personal_social",
+        "behaviors",
+        "strengths_achievements",
+        "concerns",
+        "school_daycare",
+        "community_involvement",
+        "indigenous_cultural",
+    }
+)
 
 
 class AppointmentEntry(BaseModel):
@@ -76,6 +100,25 @@ class GenerateRequest(BaseModel):
     recent_style_ids: list[str] = Field(default_factory=list, max_length=5)
     avoid_phrases: list[str] = Field(default_factory=list, max_length=30)
 
+    # Optional zero-PII output length controls (backward-compatible defaults)
+    default_length: OutputLength = "auto"
+    section_lengths: dict[str, OutputLength] = Field(default_factory=dict)
+
+    # Optional zero-PII model role & thinking controls (never accept arbitrary raw model IDs)
+    model_choice: ModelRole = "primary"
+    auto_fallback: bool = True
+    thinking_level: Optional[ThinkingLevelOption] = None
+
+    @field_validator("section_lengths")
+    @classmethod
+    def _validate_section_lengths(cls, value: dict[str, OutputLength]) -> dict[str, OutputLength]:
+        cleaned: dict[str, OutputLength] = {}
+        for key, mode in (value or {}).items():
+            if key not in KNOWN_NARRATIVE_KEYS:
+                raise ValueError(f"Unknown section_lengths key: '{key}'.")
+            cleaned[key] = mode
+        return cleaned
+
     @field_validator("recent_style_ids")
     @classmethod
     def _validate_style_ids(cls, values: list[str]) -> list[str]:
@@ -130,6 +173,11 @@ class GenerateResponse(NarrativeSectionsOutput):
 
     style_id: str
     style_label: str
+    capped_fields: list[str] = Field(default_factory=list)
+    model_used_role: ModelRole = "primary"
+    model_used_label: str = ""
+    used_fallback_switch: bool = False
+    thinking_level_used: ThinkingLevelOption = "low"
 
 
 class ExportDocxRequest(BaseModel):

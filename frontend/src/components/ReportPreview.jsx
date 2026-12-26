@@ -53,6 +53,8 @@ export default function ReportPreview({
   overlapInfo,
   isExporting,
   isGenerating,
+  generationProgress,
+  onCancelGenerate,
   downloadSuccess = false,
 }) {
   const [copiedKey, setCopiedKey] = useState(null);
@@ -68,20 +70,132 @@ export default function ReportPreview({
   };
 
   if (isGenerating) {
+    const pct = generationProgress?.percent ?? 0;
+    const stageIdx = generationProgress?.stageIndex ?? 0;
+    const stageLabel = generationProgress?.label || "Drafting ENVIROS narrative sections...";
+    const elapsedSec = generationProgress?.elapsedSec ?? 0;
+    const completing = Boolean(generationProgress?.completing);
+    const stageSteps = [
+      "Mask",
+      "Send",
+      "Draft",
+      "Check",
+      "Finalize",
+    ];
+
     return (
       <div className="flex h-full min-h-[360px] flex-col bg-[var(--bg-app)]">
         <div className="fr-shimmer-line shrink-0" />
-        <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--accent-text)]">
-            <Loader2 className="h-5 w-5 animate-spin" />
+        <div className="flex flex-1 flex-col items-center justify-center p-6 text-center">
+          <div className="animate-fade-slide-up w-full max-w-md rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-6 shadow-[var(--shadow-card)]">
+            <div className="flex items-start justify-between gap-3 text-left">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  {completing ? (
+                    <span className="animate-pop-in inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--semantic-emerald-bg)] text-[var(--semantic-emerald)] ring-1 ring-[var(--semantic-emerald-border)]">
+                      <Check className="h-3 w-3" strokeWidth={2.75} />
+                    </span>
+                  ) : (
+                    <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--accent-text)]" />
+                  )}
+                  <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                    {completing ? "Report Ready" : "Drafting Your Monthly Report"}
+                  </h2>
+                </div>
+                <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                  {stageLabel}
+                </p>
+              </div>
+
+              <div className="shrink-0 text-right tabular-nums">
+                <span
+                  className={`block text-2xl font-semibold leading-none tracking-tight ${
+                    completing
+                      ? "text-[var(--semantic-emerald)]"
+                      : "text-[var(--accent-text)]"
+                  }`}
+                >
+                  {pct}%
+                </span>
+                <span className="mt-1 block text-[10px] text-[var(--text-muted)]">
+                  {elapsedSec.toFixed(1)}s
+                </span>
+              </div>
+            </div>
+
+            {/* Cobalt staged progress bar */}
+            <div
+              role="progressbar"
+              aria-valuenow={pct}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-label="Report generation progress"
+              className="mt-4 h-2.5 w-full overflow-hidden rounded-full border border-[var(--border-subtle)] bg-[var(--bg-input)]"
+            >
+              <div
+                className={`h-full rounded-full transition-[width] ease-out ${
+                  completing
+                    ? "bg-[var(--semantic-emerald)] duration-300"
+                    : "progress-sheen bg-gradient-to-r from-[#2563EB] to-[#3B82F6] duration-150"
+                }`}
+                style={{ width: `${pct}%` }}
+              />
+            </div>
+
+            {/* 5-step mini dot/label trail */}
+            <div className="mt-3.5 grid grid-cols-5 gap-1">
+              {stageSteps.map((stepName, idx) => {
+                const done = completing || stageIdx > idx;
+                const active = !completing && stageIdx === idx;
+                return (
+                  <div key={stepName} className="flex flex-col items-center gap-1">
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full transition-all duration-200 ${
+                        done
+                          ? "bg-[var(--semantic-emerald)]"
+                          : active
+                            ? "scale-125 bg-[var(--accent-text)]"
+                            : "bg-[var(--border-hover)]"
+                      }`}
+                    />
+                    <span
+                      className={`text-[10px] font-medium transition-colors ${
+                        done
+                          ? "text-[var(--text-primary)]"
+                          : active
+                            ? "text-[var(--accent-text)]"
+                            : "text-[var(--text-muted)]"
+                      }`}
+                    >
+                      {stepName}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+
+            {!completing && elapsedSec >= 14 && (
+              <p className="animate-fade-slide-up mt-4 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-3 py-2 text-[11px] text-[var(--text-secondary)]">
+                Servers look busy right now — still working (auto-retrying temporary spikes)...
+              </p>
+            )}
+
+            <div className="mt-4 flex items-center justify-center gap-3">
+              <span className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+                <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[var(--semantic-emerald)]" />
+                <span>Zero PII sent to AI — names &amp; dates restored locally</span>
+              </span>
+              {!completing && onCancelGenerate && (
+                <button
+                  type="button"
+                  onClick={onCancelGenerate}
+                  className="btn-ghost fr-btn-press inline-flex h-7 shrink-0 items-center rounded-md border border-[var(--border-subtle)] bg-transparent px-2.5 text-[11px] font-medium text-[var(--text-secondary)] hover:border-[var(--semantic-rose-border)] hover:bg-[var(--semantic-rose-bg)] hover:text-[var(--semantic-rose)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
           </div>
-          <h2 className="mt-4 text-sm font-semibold text-[var(--text-primary)]">
-            Drafting Your Monthly Report
-          </h2>
-          <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-[var(--text-secondary)]">
-            Expanding your masked notes with zero PII sent to AI, then restoring names and
-            dates locally...
-          </p>
         </div>
       </div>
     );
@@ -269,6 +383,41 @@ export default function ReportPreview({
                 }`}
               />
               Wording overlap: {overlapInfo.percentage}%
+            </span>
+          )}
+
+          {report.model_used_label && (
+            <button
+              type="button"
+              onClick={() => onJumpToSection && onJumpToSection("metadata")}
+              title="Click to switch AI model or thinking level in Setup & Header"
+              className="btn-ghost fr-btn-press inline-flex items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]"
+            >
+              <span>Model:</span>
+              <strong className="font-semibold text-[var(--text-primary)]">
+                {report.model_used_label}
+                {report.thinking_level_used
+                  ? ` · ${report.thinking_level_used.charAt(0).toUpperCase()}${report.thinking_level_used.slice(1)}`
+                  : ""}
+              </strong>
+              {report.used_fallback_switch && (
+                <span className="rounded bg-[var(--semantic-amber-bg)] px-1 py-0 text-[9px] font-semibold text-[var(--semantic-amber)]">
+                  Auto-switched
+                </span>
+              )}
+            </button>
+          )}
+
+          {Array.isArray(report.capped_fields) && report.capped_fields.length > 0 && (
+            <span
+              title={`Length auto-capped to prevent invented details on: ${report.capped_fields
+                .map((k) => k.replace(/_/g, " "))
+                .join(", ")}`}
+              className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2 py-0.5 text-[10px] font-medium tabular-nums text-[var(--text-secondary)]"
+            >
+              <span className="h-1.5 w-1.5 rounded-full bg-[var(--semantic-amber)]" />
+              Auto-capped: {report.capped_fields.length} brief{" "}
+              {report.capped_fields.length === 1 ? "note" : "notes"}
             </span>
           )}
 

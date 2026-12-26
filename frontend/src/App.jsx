@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
-  AlertCircle,
-  Check,
   BrainCircuit,
+  Check,
   Columns2,
   Eye,
   FileDown,
@@ -16,13 +15,13 @@ import {
   Sun,
   Undo2,
   Wand2,
-  X,
 } from "lucide-react";
 import ProfileBar from "./components/ProfileBar";
 import FormSidebar from "./components/FormSidebar";
 import ReportForm from "./components/ReportForm";
 import ReportPreview from "./components/ReportPreview";
 import ToastHost from "./components/ToastHost";
+import ErrorBanner from "./components/ErrorBanner";
 import useHistoryState from "./hooks/useHistoryState";
 import {
   EMPTY_APPOINTMENT,
@@ -46,9 +45,45 @@ import {
 const PROFILES_STORAGE_KEY = "fosterreport_ai_profiles_v1";
 const THEME_STORAGE_KEY = "fosterreport_theme";
 const SPLIT_RATIO_STORAGE_KEY = "fosterreport_split_ratio";
+const MODEL_PREFS_STORAGE_KEY = "fosterreport_model_prefs";
 const DEFAULT_SPLIT_RATIO = 56;
 const MIN_SPLIT_RATIO = 38;
 const MAX_SPLIT_RATIO = 72;
+
+const VALID_THINKING_LEVELS = ["low", "medium", "high"];
+
+function normalizeThinkingLevel(value) {
+  const cleaned = typeof value === "string" ? value.trim().toLowerCase() : "";
+  return VALID_THINKING_LEVELS.includes(cleaned) ? cleaned : null;
+}
+
+function loadInitialModelPrefs() {
+  try {
+    const raw = localStorage.getItem(MODEL_PREFS_STORAGE_KEY);
+    if (!raw) {
+      return { modelChoice: "primary", autoFallback: true, thinkingLevel: "low" };
+    }
+    const parsed = JSON.parse(raw);
+    return {
+      modelChoice: parsed?.modelChoice === "fallback" ? "fallback" : "primary",
+      autoFallback: typeof parsed?.autoFallback === "boolean" ? parsed.autoFallback : true,
+      thinkingLevel: normalizeThinkingLevel(parsed?.thinkingLevel) || "low",
+    };
+  } catch {
+    return { modelChoice: "primary", autoFallback: true, thinkingLevel: "low" };
+  }
+}
+
+function hasSavedThinkingLevel() {
+  try {
+    const raw = localStorage.getItem(MODEL_PREFS_STORAGE_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    return normalizeThinkingLevel(parsed?.thinkingLevel) !== null;
+  } catch {
+    return false;
+  }
+}
 
 function clampSplitRatio(value) {
   const num = Number(value);
@@ -86,6 +121,52 @@ function loadInitialTheme() {
   }
 }
 
+const GENERATION_STAGES = [
+  { maxPct: 15, label: "Masking personal details locally..." },
+  { maxPct: 38, label: "Sending anonymized notes to AI..." },
+  { maxPct: 68, label: "Drafting ENVIROS narrative sections..." },
+  { maxPct: 86, label: "Checking tone variety & length caps..." },
+  { maxPct: 94, label: "Finalizing output — waiting on AI..." },
+];
+
+const IDLE_PROGRESS = {
+  active: false,
+  percent: 0,
+  stageIndex: 0,
+  label: "",
+  elapsedSec: 0,
+  completing: false,
+};
+
+function computeAsymptoticProgress(elapsedSec) {
+  let percent;
+  let stageIndex;
+
+  if (elapsedSec < 0.8) {
+    percent = (elapsedSec / 0.8) * 15;
+    stageIndex = 0;
+  } else if (elapsedSec < 2.5) {
+    percent = 15 + ((elapsedSec - 0.8) / 1.7) * 23;
+    stageIndex = 1;
+  } else if (elapsedSec < 6.5) {
+    percent = 38 + ((elapsedSec - 2.5) / 4.0) * 30;
+    stageIndex = 2;
+  } else if (elapsedSec < 12.0) {
+    percent = 68 + ((elapsedSec - 6.5) / 5.5) * 18;
+    stageIndex = 3;
+  } else {
+    const extra = elapsedSec - 12.0;
+    percent = 86 + 8 * (1 - Math.exp(-extra / 12));
+    stageIndex = 4;
+  }
+
+  return {
+    percent: Math.min(94, Math.max(0, Math.round(percent))),
+    stageIndex,
+    label: GENERATION_STAGES[stageIndex].label,
+  };
+}
+
 export default function App() {
   const [theme, setTheme] = useState(loadInitialTheme);
   const [themeSpinning, setThemeSpinning] = useState(false);
@@ -109,25 +190,68 @@ export default function App() {
   const [lastReportSnapshot, setLastReportSnapshot] = useState(null);
   const [overlapInfo, setOverlapInfo] = useState(null);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [generationProgress, setGenerationProgress] = useState(IDLE_PROGRESS);
   const [isExporting, setIsExporting] = useState(false);
   const [downloadSuccess, setDownloadSuccess] = useState(false);
-  const [errorBanner, setErrorBanner] = useState("");
+  const [errorObj, setErrorObj] = useState(null); // { id, message } | null
   const [validationErrors, setValidationErrors] = useState({});
   const [showClearAllModal, setShowClearAllModal] = useState(false);
   const [toast, setToast] = useState(null); // { id, message, durationMs, onUndo }
   const [viewMode, setViewMode] = useState("edit"); // "edit" | "split" | "preview"
   const [activeTab, setActiveTab] = useState("setup");
   const [backendStatus, setBackendStatus] = useState(null);
+  const [modelCatalog, setModelCatalog] = useState({
+    models: [],
+    has_fallback: false,
+    default_role: "primary",
+    default_thinking_level: "low",
+  });
+  const [modelPrefs, setModelPrefs] = useState(loadInitialModelPrefs);
   const [splitRatio, setSplitRatio] = useState(loadInitialSplitRatio);
   const [isDraggingSplit, setIsDraggingSplit] = useState(false);
 
-  // Refs for sliding segmented control pill, split divider, modal focus, and toast ids
+  // Refs for sliding segmented control pill, split divider, modal focus, toast/error ids, and progress timers
   const tablistRef = useRef(null);
   const modeBtnRefs = useRef({ edit: null, split: null, preview: null });
   const splitContainerRef = useRef(null);
   const clearCancelBtnRef = useRef(null);
   const toastIdRef = useRef(0);
+  const errorIdRef = useRef(0);
+  const progressIntervalRef = useRef(null);
+  const progressFinishTimerRef = useRef(null);
+  const abortControllerRef = useRef(null);
+  const abortTimeoutRef = useRef(null);
+  const abortReasonRef = useRef(null); // "user" | "timeout" | null
+  const lastGenOptionsRef = useRef({});
   const [pillStyle, setPillStyle] = useState({ left: 0, width: 0, ready: false });
+
+  const setErrorBanner = useCallback((message) => {
+    if (!message) {
+      setErrorObj(null);
+      return;
+    }
+    errorIdRef.current += 1;
+    setErrorObj({ id: errorIdRef.current, message });
+  }, []);
+
+  const stopProgressTimers = useCallback(() => {
+    if (progressIntervalRef.current) {
+      window.clearInterval(progressIntervalRef.current);
+      progressIntervalRef.current = null;
+    }
+    if (progressFinishTimerRef.current) {
+      window.clearTimeout(progressFinishTimerRef.current);
+      progressFinishTimerRef.current = null;
+    }
+  }, []);
+
+  const clearAbortResources = useCallback(() => {
+    if (abortTimeoutRef.current) {
+      window.clearTimeout(abortTimeoutRef.current);
+      abortTimeoutRef.current = null;
+    }
+    abortControllerRef.current = null;
+  }, []);
 
   const showToast = useCallback((message, { durationMs, onUndo } = {}) => {
     toastIdRef.current += 1;
@@ -138,6 +262,32 @@ export default function App() {
       onUndo: onUndo || null,
     });
   }, []);
+
+  const handleCancelGenerate = useCallback(() => {
+    if (!abortControllerRef.current) return;
+    abortReasonRef.current = "user";
+    abortControllerRef.current.abort();
+    clearAbortResources();
+    stopProgressTimers();
+    setGenerationProgress(IDLE_PROGRESS);
+    setIsGenerating(false);
+    showToast("Generation canceled", { durationMs: 2400 });
+  }, [clearAbortResources, stopProgressTimers, showToast]);
+
+  useEffect(() => {
+    return () => {
+      stopProgressTimers();
+      if (abortTimeoutRef.current) {
+        window.clearTimeout(abortTimeoutRef.current);
+        abortTimeoutRef.current = null;
+      }
+      if (abortControllerRef.current) {
+        abortReasonRef.current = "user";
+        abortControllerRef.current.abort();
+        abortControllerRef.current = null;
+      }
+    };
+  }, [stopProgressTimers]);
 
   const handlePerformUndo = useCallback(() => {
     const res = undoHistory();
@@ -321,6 +471,14 @@ export default function App() {
   }, [profiles]);
 
   useEffect(() => {
+    try {
+      localStorage.setItem(MODEL_PREFS_STORAGE_KEY, JSON.stringify(modelPrefs));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [modelPrefs]);
+
+  useEffect(() => {
     let active = true;
     fetch("/api/health")
       .then((res) => (res.ok ? res.json() : null))
@@ -330,10 +488,40 @@ export default function App() {
       .catch(() => {
         if (active) setBackendStatus(null);
       });
+
+    fetch("/api/models")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data && Array.isArray(data.models)) {
+          const defaultThinking =
+            normalizeThinkingLevel(data.default_thinking_level) || "low";
+          setModelCatalog({
+            models: data.models,
+            has_fallback: Boolean(data.has_fallback),
+            default_role: data.default_role || "primary",
+            default_thinking_level: defaultThinking,
+          });
+          if (!hasSavedThinkingLevel()) {
+            setModelPrefs((prev) => ({
+              ...prev,
+              thinkingLevel: defaultThinking,
+            }));
+          }
+        }
+      })
+      .catch(() => {
+        // Soft fail — form stays usable
+      });
+
     return () => {
       active = false;
     };
   }, []);
+
+  const effectiveModelChoice =
+    modelPrefs.modelChoice === "fallback" && modelCatalog.has_fallback
+      ? "fallback"
+      : "primary";
 
   const handleFieldChange = (key, value) => {
     setDocDebounced(
@@ -372,6 +560,85 @@ export default function App() {
     }
   };
 
+  const handleDefaultLengthChange = (mode) => {
+    const valid = ["auto", "short", "medium", "long"].includes(mode) ? mode : "auto";
+    commitDocDiscrete(
+      (prev) => ({
+        ...prev,
+        formData: {
+          ...prev.formData,
+          defaultLength: valid,
+        },
+      }),
+      { label: `Set default length to ${valid}` }
+    );
+  };
+
+  const handleApplyCombo = (lengthMode, nextThinkingLevel) => {
+    const validLength = ["auto", "short", "medium", "long"].includes(lengthMode)
+      ? lengthMode
+      : "auto";
+    const validThinking = normalizeThinkingLevel(nextThinkingLevel) || "low";
+    commitDocDiscrete(
+      (prev) => ({
+        ...prev,
+        formData: {
+          ...prev.formData,
+          defaultLength: validLength,
+        },
+      }),
+      { label: `Applied ${validLength} / ${validThinking}` }
+    );
+    setModelPrefs((prev) => ({ ...prev, thinkingLevel: validThinking }));
+    const lengthLabel =
+      validLength.charAt(0).toUpperCase() + validLength.slice(1);
+    const thinkingLabel =
+      validThinking.charAt(0).toUpperCase() + validThinking.slice(1);
+    showToast(`Applied: ${lengthLabel} · ${thinkingLabel}`, { durationMs: 2800 });
+  };
+
+  const handleSectionLengthChange = (fieldKey, mode) => {
+    commitDocDiscrete(
+      (prev) => {
+        const nextOverrides = { ...(prev.formData.sectionLengths || {}) };
+        if (!mode || mode === "default") {
+          delete nextOverrides[fieldKey];
+        } else {
+          nextOverrides[fieldKey] = mode;
+        }
+        return {
+          ...prev,
+          formData: {
+            ...prev.formData,
+            sectionLengths: nextOverrides,
+          },
+        };
+      },
+      {
+        label:
+          !mode || mode === "default"
+            ? `Reset ${fieldKey.replace(/_/g, " ")} length`
+            : `Set ${fieldKey.replace(/_/g, " ")} length to ${mode}`,
+      }
+    );
+  };
+
+  const handleResetAllLengthOverrides = () => {
+    const changed = commitDocDiscrete(
+      (prev) => ({
+        ...prev,
+        formData: {
+          ...prev.formData,
+          sectionLengths: {},
+        },
+      }),
+      { label: "Reset length overrides" }
+    );
+    if (changed) {
+      showToast("Reset all custom section lengths", { onUndo: handlePerformUndo });
+    }
+  };
+
   const handleSelectProfile = (profileId) => {
     // Clicking the already-checked profile unchecks/deselects it
     if (profileId === activeProfileId) {
@@ -405,6 +672,11 @@ export default function App() {
           support_worker: chosen.support_worker || "",
           case_worker: chosen.case_worker || "",
           foster_parents_signature_names: chosen.foster_parents_signature_names || "",
+          defaultLength: chosen.defaultLength || "auto",
+          sectionLengths:
+            chosen.sectionLengths && typeof chosen.sectionLengths === "object"
+              ? { ...chosen.sectionLengths }
+              : {},
           respite_relief:
             Array.isArray(chosen.default_respite) && chosen.default_respite.length > 0
               ? chosen.default_respite.map((r) => ({ ...r }))
@@ -423,6 +695,8 @@ export default function App() {
       support_worker: formData.support_worker,
       case_worker: formData.case_worker,
       foster_parents_signature_names: formData.foster_parents_signature_names,
+      defaultLength: formData.defaultLength || "auto",
+      sectionLengths: { ...(formData.sectionLengths || {}) },
       default_respite: formData.respite_relief.map((r) => ({ ...r })),
     };
     setProfiles((prev) => [...prev, newProfile]);
@@ -435,20 +709,21 @@ export default function App() {
   };
 
   const handleLoadSample = () => {
-    const sampleData = {
-      ...INITIAL_FORM_DATA,
-      ...SAMPLE_TODDLER_REPORT,
-      preferred_name: SAMPLE_TODDLER_REPORT.preferred_name || "",
-      appointments: SAMPLE_TODDLER_REPORT.appointments.map((a) => ({ ...a })),
-      family_visits: Array.isArray(SAMPLE_TODDLER_REPORT.family_visits)
-        ? SAMPLE_TODDLER_REPORT.family_visits.map((v) => ({ ...v }))
-        : [],
-      respite_relief: SAMPLE_TODDLER_REPORT.respite_relief.map((r) => ({ ...r })),
-    };
     const changed = commitDocDiscrete(
       (prev) => ({
         ...prev,
-        formData: sampleData,
+        formData: {
+          ...INITIAL_FORM_DATA,
+          ...SAMPLE_TODDLER_REPORT,
+          preferred_name: SAMPLE_TODDLER_REPORT.preferred_name || "",
+          defaultLength: prev.formData.defaultLength || "auto",
+          sectionLengths: { ...(prev.formData.sectionLengths || {}) },
+          appointments: SAMPLE_TODDLER_REPORT.appointments.map((a) => ({ ...a })),
+          family_visits: Array.isArray(SAMPLE_TODDLER_REPORT.family_visits)
+            ? SAMPLE_TODDLER_REPORT.family_visits.map((v) => ({ ...v }))
+            : [],
+          respite_relief: SAMPLE_TODDLER_REPORT.respite_relief.map((r) => ({ ...r })),
+        },
       }),
       { label: "Loaded sample" }
     );
@@ -549,7 +824,12 @@ export default function App() {
       changed = commitDocDiscrete(
         (prev) => {
           const nextForm = { ...prev.formData };
-          for (const k of keys) nextForm[k] = "";
+          const nextOverrides = { ...(prev.formData.sectionLengths || {}) };
+          for (const k of keys) {
+            nextForm[k] = "";
+            delete nextOverrides[k];
+          }
+          nextForm.sectionLengths = nextOverrides;
           const nextReport = prev.generatedReport ? { ...prev.generatedReport } : null;
           if (nextReport) {
             for (const k of keys) nextReport[k] = "";
@@ -626,8 +906,15 @@ export default function App() {
   const hasAnyReportContent = (() => {
     if (generatedReport) return true;
     if (formData.pronouns && formData.pronouns !== "they/them") return true;
+    if (formData.defaultLength && formData.defaultLength !== "auto") return true;
+    if (
+      formData.sectionLengths &&
+      Object.keys(formData.sectionLengths).length > 0
+    ) {
+      return true;
+    }
     const hasStr = Object.entries(formData).some(([k, v]) => {
-      if (k === "pronouns") return false;
+      if (k === "pronouns" || k === "defaultLength" || k === "sectionLengths") return false;
       return typeof v === "string" && v.trim().length > 0;
     });
     if (hasStr) return true;
@@ -656,6 +943,7 @@ export default function App() {
   };
 
   const handleGenerate = async (options = {}) => {
+    lastGenOptionsRef.current = options;
     const excludeStyleId =
       typeof options.excludeStyleId === "string" ? options.excludeStyleId : "";
     setErrorBanner("");
@@ -666,7 +954,44 @@ export default function App() {
       return;
     }
 
+    stopProgressTimers();
+    if (abortControllerRef.current) {
+      abortReasonRef.current = "user";
+      abortControllerRef.current.abort();
+    }
+    clearAbortResources();
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    abortReasonRef.current = null;
+    abortTimeoutRef.current = window.setTimeout(() => {
+      abortReasonRef.current = "timeout";
+      controller.abort();
+    }, 150_000);
+
+    const startedAt = Date.now();
     setIsGenerating(true);
+    setGenerationProgress({
+      active: true,
+      percent: 0,
+      stageIndex: 0,
+      label: GENERATION_STAGES[0].label,
+      elapsedSec: 0,
+      completing: false,
+    });
+    progressIntervalRef.current = window.setInterval(() => {
+      const elapsedSec = (Date.now() - startedAt) / 1000;
+      const step = computeAsymptoticProgress(elapsedSec);
+      setGenerationProgress({
+        active: true,
+        percent: step.percent,
+        stageIndex: step.stageIndex,
+        label: step.label,
+        elapsedSec,
+        completing: false,
+      });
+    }, 100);
+
     if (viewMode === "edit") {
       setViewMode(window.innerWidth >= 1024 ? "split" : "preview");
     }
@@ -681,9 +1006,29 @@ export default function App() {
       };
 
       const diversityControls = getDiversityPayload(excludeStyleId);
+      const effectiveDefaultLength = formData.defaultLength || "auto";
+      const explicitOverrides = {};
+      for (const [k, v] of Object.entries(formData.sectionLengths || {})) {
+        if (v && v !== effectiveDefaultLength && NARRATIVE_FIELD_KEYS.includes(k)) {
+          explicitOverrides[k] = v;
+        }
+      }
+      const requestedRole =
+        options.modelChoiceOverride === "primary" || options.modelChoiceOverride === "fallback"
+          ? options.modelChoiceOverride
+          : effectiveModelChoice;
+      const requestedThinkingLevel =
+        normalizeThinkingLevel(modelPrefs.thinkingLevel) ||
+        normalizeThinkingLevel(modelCatalog.default_thinking_level) ||
+        "low";
       const zeroPiiPayload = {
         child_age_stage: formData.child_age_stage.trim(),
         pronouns: formData.pronouns || "they/them",
+        default_length: effectiveDefaultLength,
+        section_lengths: explicitOverrides,
+        model_choice: requestedRole,
+        auto_fallback: Boolean(modelPrefs.autoFallback),
+        thinking_level: requestedThinkingLevel,
         ...diversityControls,
       };
       const dateMap = {};
@@ -697,7 +1042,9 @@ export default function App() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(zeroPiiPayload),
+        signal: controller.signal,
       });
+      clearAbortResources();
 
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {
@@ -750,6 +1097,12 @@ export default function App() {
         ...restoredNarratives,
         style_id: data.style_id || "",
         style_label: data.style_label || "",
+        capped_fields: Array.isArray(data.capped_fields) ? data.capped_fields : [],
+        model_used_role: data.model_used_role || requestedRole,
+        model_used_label: data.model_used_label || "",
+        used_fallback_switch: Boolean(data.used_fallback_switch),
+        thinking_level_used:
+          normalizeThinkingLevel(data.thinking_level_used) || requestedThinkingLevel,
         annual_medical_date: formData.annual_medical_date.trim(),
         annual_dental_date: formData.annual_dental_date.trim(),
         annual_optical_date: formData.annual_optical_date.trim(),
@@ -759,6 +1112,27 @@ export default function App() {
         report_date: formData.report_date.trim() || formData.month_year.trim(),
         foster_parents_signature_names: formData.foster_parents_signature_names.trim(),
       };
+      const finalElapsedSec = (Date.now() - startedAt) / 1000;
+      if (progressIntervalRef.current) {
+        window.clearInterval(progressIntervalRef.current);
+        progressIntervalRef.current = null;
+      }
+      setGenerationProgress({
+        active: true,
+        percent: 100,
+        stageIndex: GENERATION_STAGES.length,
+        label: "Complete! Restoring names locally...",
+        elapsedSec: finalElapsedSec,
+        completing: true,
+      });
+
+      await new Promise((resolve) => {
+        progressFinishTimerRef.current = window.setTimeout(() => {
+          progressFinishTimerRef.current = null;
+          resolve();
+        }, 420);
+      });
+
       commitDocDiscrete(
         (prev) => ({
           ...prev,
@@ -766,14 +1140,44 @@ export default function App() {
         }),
         { label: excludeStyleId ? "Regenerated wording" : "Generated report" }
       );
-    } catch (err) {
-      setErrorBanner(
-        err.message ||
-          "Could not reach the backend API. Make sure FastAPI is running on http://localhost:8000."
-      );
-      if (window.innerWidth < 1024) setViewMode("edit");
-    } finally {
+      if (data.used_fallback_switch) {
+        const busyName = requestedRole === "primary" ? "Primary" : "Fallback";
+        const actualLabel = data.model_used_label || "backup model";
+        const actualThinking =
+          normalizeThinkingLevel(data.thinking_level_used) || requestedThinkingLevel;
+        const thinkingSuffix =
+          actualThinking !== requestedThinkingLevel
+            ? ` (${actualThinking.charAt(0).toUpperCase()}${actualThinking.slice(1)} thinking)`
+            : "";
+        showToast(
+          `${busyName} was busy — generated using ${actualLabel}${thinkingSuffix}`,
+          { durationMs: 4200 }
+        );
+      }
+      setGenerationProgress(IDLE_PROGRESS);
       setIsGenerating(false);
+    } catch (err) {
+      const reason = abortReasonRef.current;
+      abortReasonRef.current = null;
+      clearAbortResources();
+      stopProgressTimers();
+      setGenerationProgress(IDLE_PROGRESS);
+      setIsGenerating(false);
+
+      if (err?.name === "AbortError" && reason === "user") {
+        return;
+      }
+      if (err?.name === "AbortError" || reason === "timeout") {
+        setErrorBanner(
+          "Request timed out — AI servers are taking too long. Try again or switch models."
+        );
+      } else {
+        setErrorBanner(
+          err.message ||
+            "Could not reach the backend API. Make sure FastAPI is running on http://localhost:8000."
+        );
+      }
+      if (window.innerWidth < 1024) setViewMode("edit");
     }
   };
 
@@ -1026,13 +1430,30 @@ export default function App() {
               type="button"
               onClick={() => handleGenerate()}
               disabled={isGenerating}
-              className="btn-primary-sheen fr-shimmer-track inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[var(--accent)] px-2.5 text-xs font-semibold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-75 xl:px-3"
+              className="btn-primary-sheen relative inline-flex h-8 shrink-0 items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-lg bg-[var(--accent)] px-2.5 text-xs font-semibold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-90 xl:px-3"
             >
-              {isGenerating && <span aria-hidden="true" className="fr-shimmer-bar" />}
+              {isGenerating && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute bottom-0 left-0 h-[2px] bg-white/75 transition-all duration-150 ease-out"
+                  style={{ width: `${generationProgress.percent}%` }}
+                />
+              )}
               {isGenerating ? (
                 <>
-                  <Loader2 className="relative z-10 h-3.5 w-3.5 shrink-0 animate-spin" />
-                  <span className="relative z-10 hidden sm:inline">Generating...</span>
+                  {generationProgress.completing ? (
+                    <Check
+                      className="animate-pop-in relative z-10 h-3.5 w-3.5 shrink-0 text-emerald-200"
+                      strokeWidth={2.5}
+                    />
+                  ) : (
+                    <Loader2 className="relative z-10 h-3.5 w-3.5 shrink-0 animate-spin" />
+                  )}
+                  <span className="relative z-10 tabular-nums">
+                    {generationProgress.completing
+                      ? "100%"
+                      : `Generating ${generationProgress.percent}%`}
+                  </span>
                 </>
               ) : (
                 <>
@@ -1072,26 +1493,24 @@ export default function App() {
         </div>
       </header>
 
-      {/* Compact Dismissible Error Banner */}
-      {errorBanner && (
-        <div
-          role="alert"
-          className="animate-fade-slide-up flex shrink-0 items-center justify-between gap-2 border-b border-[var(--semantic-rose-border)] bg-[var(--semantic-rose-bg)] px-4 py-2 text-xs text-[var(--semantic-rose)]"
-        >
-          <div className="flex items-center gap-2">
-            <AlertCircle className="h-4 w-4 shrink-0" />
-            <p>{errorBanner}</p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setErrorBanner("")}
-            aria-label="Dismiss error"
-            className="fr-btn-press rounded-md p-1 opacity-75 hover:bg-[var(--bg-hover)] hover:opacity-100"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
+      {/* Auto-Dismissing Error Banner with Countdown Bar & Retry */}
+      <ErrorBanner
+        error={errorObj}
+        onRetry={() => handleGenerate(lastGenOptionsRef.current || {})}
+        onSwitchAndRetry={
+          modelCatalog.has_fallback
+            ? () => {
+                const nextRole = effectiveModelChoice === "primary" ? "fallback" : "primary";
+                setModelPrefs((prev) => ({ ...prev, modelChoice: nextRole }));
+                handleGenerate({
+                  ...(lastGenOptionsRef.current || {}),
+                  modelChoiceOverride: nextRole,
+                });
+              }
+            : undefined
+        }
+        onDismissComplete={() => setErrorObj(null)}
+      />
 
       {/* Main Full-Viewport Body */}
       <main className="flex min-h-0 flex-1 flex-col lg:flex-row lg:overflow-hidden">
@@ -1126,6 +1545,27 @@ export default function App() {
                 onChangeTab={setActiveTab}
                 viewMode={viewMode}
                 onChangeField={handleFieldChange}
+                onChangeDefaultLength={handleDefaultLengthChange}
+                onChangeSectionLength={handleSectionLengthChange}
+                onResetAllLengthOverrides={handleResetAllLengthOverrides}
+                modelCatalog={modelCatalog}
+                modelChoice={effectiveModelChoice}
+                autoFallback={modelPrefs.autoFallback}
+                thinkingLevel={modelPrefs.thinkingLevel}
+                onChangeModelChoice={(role) =>
+                  setModelPrefs((prev) => ({
+                    ...prev,
+                    modelChoice: role === "fallback" ? "fallback" : "primary",
+                  }))
+                }
+                onChangeAutoFallback={(checked) =>
+                  setModelPrefs((prev) => ({ ...prev, autoFallback: Boolean(checked) }))
+                }
+                onChangeThinkingLevel={(level) => {
+                  const next = normalizeThinkingLevel(level) || "low";
+                  setModelPrefs((prev) => ({ ...prev, thinkingLevel: next }));
+                }}
+                onApplyCombo={handleApplyCombo}
                 onChangeAppointments={(rows, meta) =>
                   handleArrayChange("appointments", rows, meta)
                 }
@@ -1182,6 +1622,8 @@ export default function App() {
                 overlapInfo={overlapInfo}
                 isExporting={isExporting}
                 isGenerating={isGenerating}
+                generationProgress={generationProgress}
+                onCancelGenerate={handleCancelGenerate}
                 downloadSuccess={downloadSuccess}
               />
             </section>

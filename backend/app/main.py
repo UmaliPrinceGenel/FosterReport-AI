@@ -16,7 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 
 from app.docx_service import render_report_docx, resolve_template_path
-from app.llm_service import LLMServiceError, generate_monthly_narratives
+from app.llm_service import LLMServiceError, generate_monthly_narratives, get_configured_models
 from app.schemas import ExportDocxRequest, GenerateRequest, GenerateResponse
 
 load_dotenv()
@@ -57,6 +57,12 @@ def health_check() -> dict:
         "template_exists": resolve_template_path() is not None,
         "zero_pii_generate": True,
     }
+
+
+@app.get("/api/models")
+def list_models() -> dict:
+    """Return safe non-secret primary/fallback model metadata from .env."""
+    return get_configured_models()
 
 
 @app.post("/api/generate", response_model=GenerateResponse)

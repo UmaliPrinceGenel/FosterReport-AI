@@ -218,10 +218,162 @@ def _val(text: str) -> str:
     return cleaned if cleaned else "(No notes provided)"
 
 
-def build_user_prompt(payload: GenerateRequest) -> tuple[str, dict[str, str]]:
+def is_effectively_empty(field_key: str, text: str) -> bool:
+    """Return True when a note should produce a deterministic empty/NONE output."""
+    cleaned = (text or "").strip().lower()
+    if field_key == "concerns":
+        return cleaned in ("", "none", "n/a", "nil")
+    return cleaned == ""
+
+
+def _count_words(text: str) -> int:
+    return len((text or "").strip().split())
+
+
+STRICT_GROUNDING_RULE = (
+    "STRICT GROUNDING: State ONLY facts explicitly present in the input, plus at most "
+    "one brief neutral sentence on routine support. Do NOT invent times, places, meals, "
+    "utensils, toys, moods, behaviors, reactions, or unstated milestones."
+)
+
+
+def classify_note_length(field_key: str, text: str) -> str:
+    """Classify non-empty caregiver note length for dynamic Auto scaling."""
+    if is_effectively_empty(field_key, text):
+        return "empty"
+    words = _count_words(text)
+    if words <= 6:
+        return "micro"
+    if words <= 20:
+        return "short"
+    if words <= 80:
+        return "medium"
+    if words < 250:
+        return "long"
+    return "very_long"
+
+
+def resolve_target_length(
+    field_key: str,
+    text: str,
+    default_length: str = "auto",
+    section_lengths: dict[str, str] | None = None,
+) -> tuple[str, bool]:
+    """Build `(directive_text, was_capped)` with Python-enforced anti-hallucination caps."""
+    if is_effectively_empty(field_key, text):
+        if field_key == "concerns":
+            return '[LENGTH_TARGET: return exact literal string "NONE"]', False
+        return '[LENGTH_TARGET: return exact empty string ""]', False
+
+    override = (section_lengths or {}).get(field_key)
+    requested = override if override is not None else (default_length or "auto")
+
+    words = _count_words(text)
+
+    if requested == "auto":
+        bucket = classify_note_length(field_key, text)
+        if bucket == "micro":
+            return (
+                "[LENGTH_TARGET: AUTO-MICRO — 1–2 crisp sentences (~15–35 words). "
+                "Reflect only the stated fact with zero invented details or padding]",
+                False,
+            )
+        if bucket == "short":
+            return (
+                "[LENGTH_TARGET: AUTO-SHORT — 1 concise paragraph, 2–3 sentences (~40–65 words). "
+                "Stay tightly proportional to the brief note]",
+                False,
+            )
+        if bucket == "medium":
+            return (
+                "[LENGTH_TARGET: AUTO-MEDIUM — 1 cohesive paragraph, 4–6 sentences (~75–120 words). "
+                "Keep all facts grounded in the note]",
+                False,
+            )
+        if bucket == "long":
+            return (
+                "[LENGTH_TARGET: AUTO-LONG — 2 cohesive paragraphs, 6–9 sentences (~135–210 words), "
+                "separated by \\n\\n, preserving every fact and [DATE_n] token]",
+                False,
+            )
+        return (
+            "[LENGTH_TARGET: AUTO-VERY-LONG — 2–4 well-structured paragraphs separated by \\n\\n, "
+            "retaining every detail and [DATE_n] token without dropping facts]",
+            False,
+        )
+
+    # MICRO input (1–6 meaningful words) -> hard ceilings in Python
+    if words <= 6:
+        if requested == "short":
+            return (
+                "[LENGTH_TARGET: SHORT — 1–2 crisp sentences max (~15–35 words). "
+                "Concise, direct, strictly capturing the stated fact with zero filler]",
+                False,
+            )
+        if requested == "medium":
+            return (
+                f"[LENGTH_TARGET: CAPPED-MICRO-MEDIUM — 2 crisp sentences max (~25–45 words). "
+                f"{STRICT_GROUNDING_RULE}]",
+                True,
+            )
+        # requested == "long"
+        return (
+            f"[LENGTH_TARGET: CAPPED-MICRO-LONG — 1 tight paragraph, 2–3 sentences max (~35–60 words). "
+            f"{STRICT_GROUNDING_RULE}]",
+            True,
+        )
+
+    # SHORT input (7–20 meaningful words) -> cap Long to 1 paragraph
+    if words <= 20:
+        if requested == "short":
+            return (
+                "[LENGTH_TARGET: SHORT — 1–2 crisp sentences (~25–50 words). "
+                "Concise, direct, strictly capturing key facts with zero filler or fluff]",
+                False,
+            )
+        if requested == "medium":
+            return (
+                "[LENGTH_TARGET: MEDIUM — 1 cohesive paragraph, 4–6 sentences (~75–120 words). "
+                "Keep it grounded in the stated facts without inventing details]",
+                False,
+            )
+        # requested == "long"
+        return (
+            f"[LENGTH_TARGET: CAPPED-SHORT-LONG — 1 paragraph, 4–5 sentences max (~75–110 words). "
+            f"{STRICT_GROUNDING_RULE}]",
+            True,
+        )
+
+    # MEDIUM+ input (21+ meaningful words) -> honor selected target normally
+    if requested == "short":
+        return (
+            "[LENGTH_TARGET: SHORT — 1–2 crisp sentences (~25–50 words). "
+            "Concise, direct, strictly capturing key facts with zero filler or fluff]",
+            False,
+        )
+    if requested == "medium":
+        return (
+            "[LENGTH_TARGET: MEDIUM — 1 cohesive paragraph, 4–6 sentences (~75–120 words). "
+            "Balanced detail with smooth transitions strictly grounded in the input]",
+            False,
+        )
+
+    para_guidance = (
+        "2–4 well-developed paragraphs separated by \\n\\n"
+        if words >= 250
+        else "2 well-developed paragraphs, 6–10 sentences (~140–220 words), separated by \\n\\n"
+    )
+    return (
+        f"[LENGTH_TARGET: LONG — {para_guidance}. "
+        "Thorough, reflective narrative retaining every fact and [DATE_n] token]",
+        False,
+    )
+
+
+def build_user_prompt(payload: GenerateRequest) -> tuple[str, dict[str, str], list[str]]:
     """Build a strictly anonymized, style-varied user prompt from GenerateRequest.
 
-    Returns `(prompt_text, selected_style_preset)`.
+    Returns `(prompt_text, selected_style_preset, capped_fields)`.
     """
     rng = _make_rng(payload.variation_seed)
     style = choose_style_preset(payload.recent_style_ids, rng)
@@ -252,9 +404,22 @@ def build_user_prompt(payload: GenerateRequest) -> tuple[str, dict[str, str]]:
     concerns_raw = (payload.concerns or "").strip()
     concerns_instruction = (
         "NONE (return exact string: NONE)"
-        if concerns_raw.lower() in ("", "none", "n/a", "nil")
+        if is_effectively_empty("concerns", concerns_raw)
         else concerns_raw
     )
+
+    capped_fields: list[str] = []
+
+    def _lt(field_key: str, text: str) -> str:
+        directive, was_capped = resolve_target_length(
+            field_key,
+            text,
+            default_length=payload.default_length,
+            section_lengths=payload.section_lengths,
+        )
+        if was_capped and field_key not in capped_fields:
+            capped_fields.append(field_key)
+        return directive
 
     prompt = f"""Please write the narrative sections for the ENVIROS Foster Parent Monthly Report using ONLY the anonymized notes below.
 
@@ -262,6 +427,7 @@ def build_user_prompt(payload: GenerateRequest) -> tuple[str, dict[str, str]]:
 - Child Placeholder Token (use this exact token every time): [CHILD_NAME]
 - Pronouns: {payload.pronouns}
 - Child's Age / Developmental Stage: {payload.child_age_stage.strip()}
+- Default Output Length Preference: {payload.default_length}
 
 ### ACTIVE WRITING STYLE FOR THIS REPORT: {style['label']} (`{style['id']}`)
 - Voice: {style['voice_guidance']}
@@ -275,38 +441,38 @@ def build_user_prompt(payload: GenerateRequest) -> tuple[str, dict[str, str]]:
 Do NOT use these overused phrases verbatim (rephrase naturally instead):
 {avoid_lines}
 
-### Anonymized Caregiver Notes
+### Anonymized Caregiver Notes & Per-Section Length Targets
 
 1. DAILY ROUTINES
-- hygiene (Bathing, brushing teeth, washing, dressing): {_val(payload.hygiene)}
-- toileting (Diapers, pull-ups, bed wetting, rashes, accidents): {_val(payload.toileting)}
-- eating_nutrition (Formula feeding, eating, nutritional routines): {_val(payload.eating_nutrition)}
-- sleeping (Bedtime, sleep duration, napping): {_val(payload.sleeping)}
+- hygiene (Bathing, brushing teeth, washing, dressing): {_val(payload.hygiene)} {_lt("hygiene", payload.hygiene)}
+- toileting (Diapers, pull-ups, bed wetting, rashes, accidents): {_val(payload.toileting)} {_lt("toileting", payload.toileting)}
+- eating_nutrition (Formula feeding, eating, nutritional routines): {_val(payload.eating_nutrition)} {_lt("eating_nutrition", payload.eating_nutrition)}
+- sleeping (Bedtime, sleep duration, napping): {_val(payload.sleeping)} {_lt("sleeping", payload.sleeping)}
 
 2. DEVELOPMENTAL
-- fine_gross_motor (Feeding self, holding utensils/bottle, grasping crayons/toys): {_val(payload.fine_gross_motor)}
-- movement (Rolling, crawling, sitting, walking): {_val(payload.movement)}
-- communication (Talking, verbal sounds, non-verbal and body language): {_val(payload.communication)}
-- problem_solving (Dysregulation and regulation): {_val(payload.problem_solving)}
-- personal_social (Interactions with others, relationship building): {_val(payload.personal_social)}
+- fine_gross_motor (Feeding self, holding utensils/bottle, grasping crayons/toys): {_val(payload.fine_gross_motor)} {_lt("fine_gross_motor", payload.fine_gross_motor)}
+- movement (Rolling, crawling, sitting, walking): {_val(payload.movement)} {_lt("movement", payload.movement)}
+- communication (Talking, verbal sounds, non-verbal and body language): {_val(payload.communication)} {_lt("communication", payload.communication)}
+- problem_solving (Dysregulation and regulation): {_val(payload.problem_solving)} {_lt("problem_solving", payload.problem_solving)}
+- personal_social (Interactions with others, relationship building): {_val(payload.personal_social)} {_lt("personal_social", payload.personal_social)}
 
 3. BEHAVIORS (Home and community: positive + challenging, strengths & areas of growth)
-- behaviors: {_val(payload.behaviors)}
+- behaviors: {_val(payload.behaviors)} {_lt("behaviors", payload.behaviors)}
 
 4. STRENGTHS & ACHIEVEMENTS
-- strengths_achievements: {_val(payload.strengths_achievements)}
+- strengths_achievements: {_val(payload.strengths_achievements)} {_lt("strengths_achievements", payload.strengths_achievements)}
 
 5. CONCERNS
-- concerns: {concerns_instruction}
+- concerns: {concerns_instruction} {_lt("concerns", payload.concerns)}
 
 6. SCHOOL / DAYCARE (Academics, observations, behaviors, social functioning, strengths, concerns)
-- school_daycare: {_val(payload.school_daycare)}
+- school_daycare: {_val(payload.school_daycare)} {_lt("school_daycare", payload.school_daycare)}
 
 7. COMMUNITY INVOLVEMENT (Activities mentioned in notes only — do not invent any)
-- community_involvement: {_val(payload.community_involvement)}
+- community_involvement: {_val(payload.community_involvement)} {_lt("community_involvement", payload.community_involvement)}
 
 8. INDIGENOUS & CULTURAL CONNECTIONS (Events, resources, culture, traditions mentioned only)
-- indigenous_cultural: {_val(payload.indigenous_cultural)}
+- indigenous_cultural: {_val(payload.indigenous_cultural)} {_lt("indigenous_cultural", payload.indigenous_cultural)}
 
 Remember:
 - ALWAYS use the exact literal token `[CHILD_NAME]` (never use double curly braces).
@@ -318,4 +484,4 @@ Remember:
 - If `concerns` is blank or "none", return literally "NONE".
 - If another section has "(No notes provided)", return "".
 """
-    return prompt, style
+    return prompt, style, capped_fields

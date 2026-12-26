@@ -34,6 +34,8 @@ export const INITIAL_FORM_DATA = {
   child_age_stage: "",
   pronouns: "they/them",
   preferred_name: "",
+  defaultLength: "auto",
+  sectionLengths: {},
 
   // Header metadata (Local only)
   month_year: "",

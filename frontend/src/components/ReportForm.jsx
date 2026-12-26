@@ -2,9 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
+  BookOpen,
   Check,
   Circle,
+  Cpu,
   Eraser,
+  HelpCircle,
   Lock,
   PenLine,
   Plus,
@@ -24,13 +27,41 @@ import {
   EMPTY_RESPITE,
 } from "../data/sampleNotes";
 import { FORM_TABS, getTabStatus, splitVerbatimLabel } from "../data/formTabs";
+import {
+  LENGTH_OPTIONS,
+  getLengthLabel,
+  getLengthRange,
+} from "../data/lengthOptions";
 import { getNarrativeName } from "../utils/privacyMask";
 import AutoGrowTextarea from "./AutoGrowTextarea";
+import LengthExamplesModal from "./LengthExamplesModal";
+import SettingsGuideModal from "./SettingsGuideModal";
 
 const AI_PLACEHOLDER_OVERRIDES = {
   child_age_stage: "e.g., 17 months / toddler",
-  preferred_name: "Auto: first word of full name",
+  preferred_name: "Auto: first word",
 };
+
+const THINKING_LEVEL_OPTIONS = [
+  {
+    id: "low",
+    label: "Low",
+    hint: "Fastest",
+    title: "Fastest · fewest thinking tokens (recommended for routine notes)",
+  },
+  {
+    id: "medium",
+    label: "Medium",
+    hint: "Balanced",
+    title: "Balanced · tighter rule-following on dense or multi-date logs",
+  },
+  {
+    id: "high",
+    label: "High",
+    hint: "Slower · deep check",
+    title: "Slowest · deepest reasoning (uses more tokens; higher timeout risk)",
+  },
+];
 
 function isFilledStr(val) {
   return typeof val === "string" && val.trim().length > 0;
@@ -41,6 +72,7 @@ function hasTabInput(tabId, formData) {
     case "setup":
       return (
         (formData.pronouns && formData.pronouns !== "they/them") ||
+        (formData.defaultLength && formData.defaultLength !== "auto") ||
         [
           formData.child_age_stage,
           formData.preferred_name,
@@ -205,28 +237,61 @@ function NarrativeCard({
   emptyMinHeight = 60,
   extraHint,
   inlineBadge,
+  defaultLength = "auto",
+  sectionOverride,
+  onChangeSectionLength,
   className = "",
 }) {
   const { title, detail } = splitVerbatimLabel(field.label);
   const fullDetail = [detail, field.helperText].filter(Boolean).join(" ");
+  const isOverridden = Boolean(sectionOverride && sectionOverride !== defaultLength);
+  const selectValue = isOverridden ? sectionOverride : "default";
+  const effectiveMode = isOverridden ? sectionOverride : defaultLength;
+  const tooltipText = `Output length: ${getLengthLabel(effectiveMode)} — ${getLengthRange(effectiveMode)}`;
+  const wordCount = (value || "").trim().split(/\s+/).filter(Boolean).length;
+  const isAutoCapped =
+    wordCount > 0 &&
+    ((wordCount <= 6 && (effectiveMode === "medium" || effectiveMode === "long")) ||
+      (wordCount >= 7 && wordCount <= 20 && effectiveMode === "long"));
 
   return (
     <div
       className={`flex flex-col rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-3.5 shadow-[var(--shadow-card)] transition-colors hover:border-[var(--border-hover)] ${className}`}
     >
       <div className="mb-2">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-start justify-between gap-2">
           <label
             htmlFor={`field-${field.key}`}
-            className="block text-sm font-semibold leading-snug text-[var(--text-primary)]"
+            className="min-w-0 flex-1 text-sm font-semibold leading-snug text-[var(--text-primary)]"
           >
             {title}
           </label>
-          {inlineBadge && (
-            <span className="inline-flex shrink-0 items-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
-              {inlineBadge}
-            </span>
-          )}
+          <div className="flex shrink-0 items-center gap-1.5">
+            {inlineBadge && (
+              <span className="inline-flex shrink-0 items-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
+                {inlineBadge}
+              </span>
+            )}
+            {onChangeSectionLength && (
+              <select
+                aria-label={`Output length for ${title}`}
+                title={tooltipText}
+                value={selectValue}
+                onChange={(e) => onChangeSectionLength(field.key, e.target.value)}
+                className={`h-6 shrink-0 cursor-pointer rounded-md border px-2 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] ${
+                  isOverridden
+                    ? "border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent-text)]"
+                    : "border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[var(--text-muted)] hover:border-[var(--border-hover)] hover:text-[var(--text-secondary)]"
+                }`}
+              >
+                <option value="default">Default ({getLengthLabel(defaultLength)})</option>
+                {defaultLength !== "auto" && <option value="auto">Auto</option>}
+                {defaultLength !== "short" && <option value="short">Short</option>}
+                {defaultLength !== "medium" && <option value="medium">Medium</option>}
+                {defaultLength !== "long" && <option value="long">Long</option>}
+              </select>
+            )}
+          </div>
         </div>
         {fullDetail && (
           <p className="mt-0.5 text-[11px] leading-snug text-[var(--text-secondary)]">
@@ -247,6 +312,11 @@ function NarrativeCard({
         maxHeight={240}
         className="fr-input slim-scroll text-sm leading-relaxed"
       />
+      {isAutoCapped && (
+        <p className="mt-1.5 text-[10px] leading-snug text-[var(--text-muted)]">
+          Brief note — length auto-capped to avoid invented details
+        </p>
+      )}
     </div>
   );
 }
@@ -261,6 +331,17 @@ export default function ReportForm({
   onChangeTab,
   viewMode,
   onChangeField,
+  onChangeDefaultLength,
+  onChangeSectionLength,
+  onResetAllLengthOverrides,
+  modelCatalog,
+  modelChoice = "primary",
+  autoFallback = true,
+  thinkingLevel = "low",
+  onChangeModelChoice,
+  onChangeAutoFallback,
+  onChangeThinkingLevel,
+  onApplyCombo,
   onChangeAppointments,
   onChangeFamilyVisits,
   onChangeRespite,
@@ -274,9 +355,18 @@ export default function ReportForm({
   const [visitsSubTab, setVisitsSubTab] = useState("family"); // used when in Split View
   const [confirmClearTab, setConfirmClearTab] = useState(null);
   const [isConfirmHovered, setIsConfirmHovered] = useState(false);
+  const [showLengthExamples, setShowLengthExamples] = useState(false);
+  const [settingsGuideState, setSettingsGuideState] = useState({
+    open: false,
+    tab: "combos",
+  });
   const confirmTimerRef = useRef(null);
   const confirmStartedAtRef = useRef(0);
   const confirmRemainingRef = useRef(3500);
+
+  const defaultLength = formData.defaultLength || "auto";
+  const sectionLengths = formData.sectionLengths || {};
+  const overrideCount = Object.keys(sectionLengths).length;
 
   const clearConfirmTimer = () => {
     if (confirmTimerRef.current) {
@@ -858,6 +948,189 @@ export default function ReportForm({
                     );
                   })}
                 </div>
+
+                {/* Global Default Output Length compact row */}
+                <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2.5 border-t border-[var(--border-subtle)] pt-3">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-medium text-[var(--text-primary)]">
+                        Default Output Length
+                      </span>
+                      {overrideCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={onResetAllLengthOverrides}
+                          className="btn-ghost fr-btn-press inline-flex items-center gap-1 rounded-md border border-[var(--accent)]/30 bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent-text)]"
+                        >
+                          <span>{overrideCount} custom</span>
+                          <span className="opacity-60">·</span>
+                          <span className="underline">Reset</span>
+                        </button>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-[var(--text-muted)]">
+                      Applies to all sections unless overridden
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div
+                      role="group"
+                      aria-label="Default output length"
+                      className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-segmented)] p-0.5"
+                    >
+                      {LENGTH_OPTIONS.map((opt) => {
+                        const active = defaultLength === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            aria-pressed={active}
+                            title={`${opt.label}: ${opt.range}`}
+                            onClick={() => onChangeDefaultLength?.(opt.id)}
+                            className={`fr-btn-press rounded-md px-2.5 py-1 text-[11px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] ${
+                              active
+                                ? "bg-[var(--accent)] text-white"
+                                : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowLengthExamples(true)}
+                      className="btn-ghost fr-btn-press inline-flex h-7 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-transparent px-2.5 text-[11px] font-medium text-[var(--text-secondary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+                    >
+                      <BookOpen className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                      See examples
+                    </button>
+                  </div>
+                </div>
+
+                {/* Compact AI Model & Thinking Level Row */}
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 border-t border-[var(--border-subtle)] pt-3">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <div className="flex items-center gap-1.5">
+                      <Cpu className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                      <label
+                        htmlFor="ai-model-select"
+                        className="text-xs font-medium text-[var(--text-primary)]"
+                      >
+                        AI Model
+                      </label>
+                    </div>
+
+                    <select
+                      id="ai-model-select"
+                      value={modelChoice}
+                      onChange={(e) => onChangeModelChoice?.(e.target.value)}
+                      className="fr-input h-8 w-auto min-w-[175px] cursor-pointer py-1 text-xs"
+                    >
+                      <option value="primary">
+                        Primary ·{" "}
+                        {modelCatalog?.models?.find((m) => m.role === "primary")?.label ||
+                          "Configured primary"}
+                      </option>
+                      <option value="fallback" disabled={!modelCatalog?.has_fallback}>
+                        Fallback ·{" "}
+                        {modelCatalog?.models?.find((m) => m.role === "fallback")?.label ||
+                          "Not configured"}
+                      </option>
+                    </select>
+
+                    <label
+                      title="Automatically tries the other model if 503/429 spikes occur"
+                      className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${
+                        modelCatalog?.has_fallback
+                          ? "cursor-pointer text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                          : "cursor-not-allowed text-[var(--text-muted)] opacity-50"
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={Boolean(autoFallback)}
+                        disabled={!modelCatalog?.has_fallback}
+                        onChange={(e) => onChangeAutoFallback?.(e.target.checked)}
+                        className="h-3.5 w-3.5 rounded border-[var(--border-subtle)] accent-[var(--accent)]"
+                      />
+                      Auto-switch if busy
+                    </label>
+                  </div>
+
+                  {/* Segmented Thinking Level Control + Guide button */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div
+                      title={`Controls reasoning depth vs. speed for ${modelCatalog?.models?.find((m) => m.role === "primary")?.label || "Primary"} and ${modelCatalog?.models?.find((m) => m.role === "fallback")?.label || "Fallback"}`}
+                      className="flex items-center gap-1"
+                    >
+                      <span className="text-xs font-medium text-[var(--text-primary)]">
+                        Thinking Level
+                      </span>
+                      <button
+                        type="button"
+                        aria-label="Open Thinking Level & Settings Guide"
+                        title="Open Thinking Level & Settings Guide"
+                        onClick={() =>
+                          setSettingsGuideState({ open: true, tab: "thinking" })
+                        }
+                        className="inline-flex h-4 w-4 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:text-[var(--accent-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+                      >
+                        <HelpCircle className="h-3.5 w-3.5" />
+                      </button>
+                      <span className="hidden text-[10px] text-[var(--text-muted)] sm:inline">
+                        ·{" "}
+                        {THINKING_LEVEL_OPTIONS.find((o) => o.id === thinkingLevel)?.hint ||
+                          "Fastest"}
+                      </span>
+                    </div>
+
+                    <div
+                      role="group"
+                      aria-label="Thinking Level"
+                      className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-segmented)] p-0.5"
+                    >
+                      {THINKING_LEVEL_OPTIONS.map((opt) => {
+                        const active = thinkingLevel === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            aria-pressed={active}
+                            title={opt.title}
+                            onClick={() => onChangeThinkingLevel?.(opt.id)}
+                            className={`fr-btn-press rounded-md px-2.5 py-1 text-[11px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] ${
+                              active
+                                ? "bg-[var(--accent)] text-white"
+                                : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSettingsGuideState({ open: true, tab: "combos" })
+                      }
+                      className="btn-ghost fr-btn-press inline-flex h-7 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-transparent px-2.5 text-[11px] font-medium text-[var(--text-secondary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+                    >
+                      <HelpCircle className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                      Guide
+                    </button>
+                  </div>
+                </div>
+                {!modelCatalog?.has_fallback && (
+                  <p className="mt-1 text-[10px] text-[var(--text-muted)]">
+                    Set GEMINI_FALLBACK_MODEL in backend/.env to enable switching
+                  </p>
+                )}
               </div>
 
               {/* Header Metadata (Local only) */}
@@ -956,6 +1229,9 @@ export default function ReportForm({
                     onChange={onChangeField}
                     emptyMinHeight={60}
                     minHeight={84}
+                    defaultLength={defaultLength}
+                    sectionOverride={sectionLengths[field.key]}
+                    onChangeSectionLength={onChangeSectionLength}
                   />
                 ))}
               </div>
@@ -989,6 +1265,9 @@ export default function ReportForm({
                     onChange={onChangeField}
                     emptyMinHeight={idx === 4 ? 68 : 60}
                     minHeight={idx === 4 ? 96 : 84}
+                    defaultLength={defaultLength}
+                    sectionOverride={sectionLengths[field.key]}
+                    onChangeSectionLength={onChangeSectionLength}
                     className={idx === 4 ? "@xl:col-span-2" : ""}
                   />
                 ))}
@@ -1021,6 +1300,9 @@ export default function ReportForm({
                   onChange={onChangeField}
                   emptyMinHeight={68}
                   minHeight={96}
+                  defaultLength={defaultLength}
+                  sectionOverride={sectionLengths.behaviors}
+                  onChangeSectionLength={onChangeSectionLength}
                   className="@xl:col-span-2"
                 />
                 <NarrativeCard
@@ -1029,6 +1311,9 @@ export default function ReportForm({
                   onChange={onChangeField}
                   emptyMinHeight={60}
                   minHeight={84}
+                  defaultLength={defaultLength}
+                  sectionOverride={sectionLengths.strengths_achievements}
+                  onChangeSectionLength={onChangeSectionLength}
                 />
                 <NarrativeCard
                   field={concernsSection.fields[0]}
@@ -1037,6 +1322,9 @@ export default function ReportForm({
                   emptyMinHeight={52}
                   minHeight={76}
                   inlineBadge="Blank → outputs NONE"
+                  defaultLength={defaultLength}
+                  sectionOverride={sectionLengths.concerns}
+                  onChangeSectionLength={onChangeSectionLength}
                 />
               </div>
             </div>
@@ -1068,6 +1356,9 @@ export default function ReportForm({
                   onChange={onChangeField}
                   emptyMinHeight={68}
                   minHeight={96}
+                  defaultLength={defaultLength}
+                  sectionOverride={sectionLengths.school_daycare}
+                  onChangeSectionLength={onChangeSectionLength}
                   className="@xl:col-span-2"
                 />
                 <NarrativeCard
@@ -1077,6 +1368,9 @@ export default function ReportForm({
                   emptyMinHeight={60}
                   minHeight={84}
                   extraHint={communitySection.helperText}
+                  defaultLength={defaultLength}
+                  sectionOverride={sectionLengths.community_involvement}
+                  onChangeSectionLength={onChangeSectionLength}
                 />
                 <NarrativeCard
                   field={indigenousSection.fields[0]}
@@ -1084,6 +1378,9 @@ export default function ReportForm({
                   onChange={onChangeField}
                   emptyMinHeight={60}
                   minHeight={84}
+                  defaultLength={defaultLength}
+                  sectionOverride={sectionLengths.indigenous_cultural}
+                  onChangeSectionLength={onChangeSectionLength}
                 />
               </div>
             </div>
@@ -1340,6 +1637,12 @@ export default function ReportForm({
                 <div className="grid gap-2.5 @lg:grid-cols-2 @3xl:grid-cols-3">
                   {FORM_TABS.slice(0, 7).map((tab, idx) => {
                     const status = getTabStatus(tab.id, formData, validationErrors);
+                    const tabOverrideCount = Array.isArray(tab.fields)
+                      ? tab.fields.filter(
+                          (fk) =>
+                            sectionLengths[fk] && sectionLengths[fk] !== defaultLength
+                        ).length
+                      : 0;
                     return (
                       <button
                         key={tab.id}
@@ -1365,7 +1668,7 @@ export default function ReportForm({
                               {idx + 1}. {tab.label}
                             </span>
                           </div>
-                          <div className="mt-1.5 flex items-center gap-1.5">
+                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                             <span className="inline-flex items-center gap-1 text-[10px] text-[var(--text-muted)]">
                               {tab.mode === "local" ? (
                                 <>
@@ -1379,6 +1682,12 @@ export default function ReportForm({
                                 </>
                               )}
                             </span>
+                            {tabOverrideCount > 0 && (
+                              <span className="inline-flex items-center rounded border border-[var(--accent)]/35 bg-[var(--accent-soft)] px-1.5 py-0.5 text-[9px] font-medium tabular-nums text-[var(--accent-text)]">
+                                {tabOverrideCount} custom{" "}
+                                {tabOverrideCount === 1 ? "length" : "lengths"}
+                              </span>
+                            )}
                           </div>
                         </div>
                         <span
@@ -1435,6 +1744,27 @@ export default function ReportForm({
           <ArrowRight className="icon-arrow-right h-3.5 w-3.5" />
         </button>
       </div>
+
+      <LengthExamplesModal
+        open={showLengthExamples}
+        currentDefault={defaultLength}
+        onApplyDefault={(mode) => onChangeDefaultLength?.(mode)}
+        onClose={() => setShowLengthExamples(false)}
+      />
+
+      <SettingsGuideModal
+        open={settingsGuideState.open}
+        initialTab={settingsGuideState.tab}
+        modelCatalog={modelCatalog}
+        modelChoice={modelChoice}
+        autoFallback={autoFallback}
+        defaultLength={defaultLength}
+        thinkingLevel={thinkingLevel}
+        onApplyCombo={(lengthMode, nextThinking) =>
+          onApplyCombo?.(lengthMode, nextThinking)
+        }
+        onClose={() => setSettingsGuideState((prev) => ({ ...prev, open: false }))}
+      />
     </form>
   );
 }
