@@ -2,13 +2,13 @@ import { useState } from "react";
 import {
   Check,
   Copy,
-  Download,
+  FileDown,
+  FilePlus2,
   FileText,
   Loader2,
   PencilLine,
   RefreshCw,
   ShieldCheck,
-  Sparkles,
 } from "lucide-react";
 import {
   HEADER_METADATA_FIELDS,
@@ -16,6 +16,7 @@ import {
   REPORT_TITLE_DIVIDER,
 } from "../data/reportQuestions";
 import { splitVerbatimLabel } from "../data/formTabs";
+import AutoGrowTextarea from "./AutoGrowTextarea";
 
 function SectionJumpHeading({ title, subtitle, sectionId, onJumpToSection }) {
   return (
@@ -23,17 +24,17 @@ function SectionJumpHeading({ title, subtitle, sectionId, onJumpToSection }) {
       type="button"
       onClick={() => onJumpToSection && onJumpToSection(sectionId)}
       title="Jump to this section in the form"
-      className="group flex min-w-0 items-start gap-2 rounded-lg text-left transition hover:text-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40"
+      className="group flex min-w-0 items-start gap-2 rounded-lg text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
     >
       <div className="min-w-0">
-        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-800 group-hover:text-teal-800">
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent-text)]">
           {title}
           {onJumpToSection && (
-            <PencilLine className="h-3 w-3 shrink-0 text-slate-300 opacity-0 transition group-hover:text-teal-600 group-hover:opacity-100" />
+            <PencilLine className="h-3 w-3 shrink-0 text-[var(--text-muted)] opacity-0 transition-opacity group-hover:text-[var(--accent-text)] group-hover:opacity-100" />
           )}
         </span>
         {subtitle && (
-          <p className="mt-0.5 text-[11px] font-normal italic leading-snug text-slate-500">
+          <p className="mt-0.5 text-[11px] font-normal italic leading-snug text-[var(--text-muted)]">
             {subtitle}
           </p>
         )}
@@ -52,6 +53,7 @@ export default function ReportPreview({
   overlapInfo,
   isExporting,
   isGenerating,
+  downloadSuccess = false,
 }) {
   const [copiedKey, setCopiedKey] = useState(null);
 
@@ -59,7 +61,7 @@ export default function ReportPreview({
     try {
       await navigator.clipboard.writeText(text || "");
       setCopiedKey(key);
-      setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1800);
+      window.setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1600);
     } catch {
       // Ignore clipboard permission errors
     }
@@ -67,82 +69,87 @@ export default function ReportPreview({
 
   if (isGenerating) {
     return (
-      <div className="flex h-full min-h-[360px] flex-col items-center justify-center bg-slate-50 p-8 text-center">
-        <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-teal-100 text-teal-700 shadow-xs">
-          <Loader2 className="h-6 w-6 animate-spin" />
+      <div className="flex h-full min-h-[360px] flex-col bg-[var(--bg-app)]">
+        <div className="fr-shimmer-line shrink-0" />
+        <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
+          <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--accent-text)]">
+            <Loader2 className="h-5 w-5 animate-spin" />
+          </div>
+          <h2 className="mt-4 text-sm font-semibold text-[var(--text-primary)]">
+            Drafting Your Monthly Report
+          </h2>
+          <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-[var(--text-secondary)]">
+            Expanding your masked notes with zero PII sent to AI, then restoring names and
+            dates locally...
+          </p>
         </div>
-        <h2 className="mt-4 text-sm font-semibold text-slate-800">
-          Drafting Your Monthly Report
-        </h2>
-        <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-slate-500">
-          Expanding your masked notes with zero PII sent to AI, then restoring names and dates
-          locally...
-        </p>
       </div>
     );
   }
 
   if (!report) {
     return (
-      <div className="slim-scroll flex h-full min-h-[360px] flex-col items-center justify-center overflow-y-auto bg-slate-50 p-6 text-center">
-        <div className="w-full max-w-md rounded-2xl border border-dashed border-slate-300 bg-white p-6 shadow-xs">
-          <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
+      <div className="slim-scroll flex h-full min-h-[360px] flex-col items-center justify-center overflow-y-auto bg-[var(--bg-app)] p-6 text-center">
+        <div className="animate-fade-slide-up w-full max-w-md rounded-2xl border border-dashed border-[var(--border-hover)] bg-[var(--bg-card)] p-6 shadow-[var(--shadow-card)]">
+          <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[var(--accent-text)]">
             <FileText className="h-5 w-5" />
           </div>
-          <h2 className="mt-3 text-sm font-semibold text-slate-800">
+          <h2 className="mt-3 text-sm font-semibold text-[var(--text-primary)]">
             Live Report Preview
           </h2>
-          <p className="mt-1 text-xs leading-relaxed text-slate-500">
+          <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
             Your generated ENVIROS report will appear here for final editing and{" "}
             <code>.docx</code> export.
           </p>
 
-          <ol className="mt-4 space-y-2 rounded-xl bg-slate-50 p-3.5 text-left text-xs text-slate-600">
+          <ol className="mt-4 space-y-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3.5 text-left text-xs text-[var(--text-secondary)]">
             <li className="flex items-start gap-2.5">
-              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-teal-700 text-[10px] font-bold text-white">
+              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-[var(--accent-soft)] text-[10px] font-semibold tabular-nums text-[var(--accent-text)]">
                 1
               </span>
               <span>
-                Fill in <strong>Setup &amp; Header</strong> and brief notes across the section
-                tabs (or load synthetic sample data).
+                Fill in <strong className="text-[var(--text-primary)]">Setup &amp; Header</strong>{" "}
+                and brief notes across the section tabs (or load synthetic sample data).
               </span>
             </li>
             <li className="flex items-start gap-2.5">
-              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-teal-700 text-[10px] font-bold text-white">
+              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-[var(--accent-soft)] text-[10px] font-semibold tabular-nums text-[var(--accent-text)]">
                 2
               </span>
               <span>
-                Click <strong>Generate Report</strong> (or press{" "}
-                <kbd className="rounded border border-slate-300 bg-white px-1 py-0.5 text-[10px] font-semibold">
+                Click <strong className="text-[var(--text-primary)]">Generate Report</strong>{" "}
+                (or press{" "}
+                <kbd className="rounded border px-1 py-0.5 text-[10px] font-medium">
                   Ctrl+Enter
                 </kbd>
                 ) — names &amp; dates stay local.
               </span>
             </li>
             <li className="flex items-start gap-2.5">
-              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-teal-700 text-[10px] font-bold text-white">
+              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-[var(--accent-soft)] text-[10px] font-semibold tabular-nums text-[var(--accent-text)]">
                 3
               </span>
               <span>
-                Fine-tune any paragraph here, then click <strong>Download .docx</strong> to
+                Fine-tune any paragraph here, then click{" "}
+                <strong className="text-[var(--text-primary)]">Download .docx</strong> to
                 populate the exact template.
               </span>
             </li>
           </ol>
 
-          <div className="mt-4 flex items-center justify-center gap-2">
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
             {onLoadSample && (
               <button
                 type="button"
                 onClick={onLoadSample}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-800 transition hover:bg-teal-100"
+                className="fr-btn-press inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-secondary-btn)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-hover)] hover:bg-[var(--bg-secondary-btn-hover)]"
               >
-                <Sparkles className="h-3.5 w-3.5" />
+                <FilePlus2 className="h-3.5 w-3.5 text-[var(--accent-text)]" />
                 Load Sample Data
               </button>
             )}
-            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700">
-              <ShieldCheck className="h-3.5 w-3.5" />
+            <span className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
+              <ShieldCheck className="h-3.5 w-3.5 text-[var(--semantic-emerald)]" />
               Zero-PII masking active
             </span>
           </div>
@@ -157,11 +164,15 @@ export default function ReportPreview({
       <button
         type="button"
         onClick={() => handleCopy(itemKey, value)}
-        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 transition hover:border-teal-200 hover:bg-teal-50 hover:text-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40"
+        className={`btn-ghost fr-btn-press inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] ${
+          isCopied
+            ? "border-[var(--semantic-emerald-border)] bg-[var(--semantic-emerald-bg)] text-[var(--semantic-emerald)]"
+            : "border-[var(--border-subtle)] bg-transparent text-[var(--text-secondary)]"
+        }`}
       >
         {isCopied ? (
           <>
-            <Check className="h-3 w-3 text-emerald-600" />
+            <Check className="animate-pop-in h-3 w-3" strokeWidth={2.5} />
             Copied
           </>
         ) : (
@@ -175,13 +186,13 @@ export default function ReportPreview({
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-slate-50">
+    <div className="flex h-full min-h-0 flex-col bg-[var(--bg-app)]">
       {/* Pinned Top Preview Header & Diversity Status Strip */}
-      <div className="shrink-0 space-y-2 border-b border-slate-200 bg-white px-4 py-2.5">
+      <div className="shrink-0 space-y-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
-            <Sparkles className="h-4 w-4 shrink-0 text-teal-700" />
-            <h2 className="truncate text-sm font-semibold text-slate-800">
+            <FileText className="h-4 w-4 shrink-0 text-[var(--accent-text)]" />
+            <h2 className="truncate text-sm font-semibold text-[var(--text-primary)]">
               {report.child_name} — {report.month_year}
             </h2>
           </div>
@@ -192,7 +203,7 @@ export default function ReportPreview({
                 type="button"
                 onClick={onRegenerateDifferent}
                 disabled={isGenerating}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition hover:border-teal-300 hover:bg-teal-50 hover:text-teal-800 disabled:cursor-not-allowed disabled:opacity-60"
+                className="fr-btn-press inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-transparent px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:border-[var(--border-hover)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-60"
               >
                 <RefreshCw className="h-3 w-3" />
                 Regenerate Different Wording
@@ -202,16 +213,21 @@ export default function ReportPreview({
               type="button"
               onClick={onDownloadDocx}
               disabled={isExporting}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1 text-[11px] font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
+              className="btn-dir-download fr-btn-press inline-flex items-center gap-1.5 rounded-lg bg-[var(--btn-contrast-bg)] px-3 py-1 text-[11px] font-semibold text-[var(--btn-contrast-text)] hover:bg-[var(--btn-contrast-hover)] disabled:cursor-not-allowed disabled:opacity-60"
             >
               {isExporting ? (
                 <>
                   <Loader2 className="h-3 w-3 animate-spin" />
                   Exporting...
                 </>
+              ) : downloadSuccess ? (
+                <>
+                  <Check className="animate-pop-in h-3 w-3 text-[var(--semantic-emerald)]" />
+                  Downloaded
+                </>
               ) : (
                 <>
-                  <Download className="h-3 w-3" />
+                  <FileDown className="icon-download h-3 w-3" />
                   Download .docx
                 </>
               )}
@@ -219,11 +235,12 @@ export default function ReportPreview({
           </div>
         </div>
 
-        {/* Diversity badges */}
-        <div className="flex flex-wrap items-center gap-2">
+        {/* Quiet diversity indicators */}
+        <div className="flex flex-wrap items-center gap-3 text-[11px]">
           {report.style_label && (
-            <span className="inline-flex items-center rounded-full bg-teal-50 px-2.5 py-0.5 text-[11px] font-semibold text-teal-800 ring-1 ring-teal-200/70">
-              Style: {report.style_label}
+            <span className="inline-flex items-center gap-1.5 text-[var(--text-secondary)]">
+              <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
+              Style: <strong className="font-medium text-[var(--text-primary)]">{report.style_label}</strong>
             </span>
           )}
 
@@ -234,20 +251,29 @@ export default function ReportPreview({
                   ? `Repeated stock phrases: ${overlapInfo.overlappingPhrases.join(", ")}`
                   : "4-gram wording overlap vs. previous generated report in this session"
               }
-              className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ${
+              className={`inline-flex items-center gap-1.5 tabular-nums ${
                 overlapInfo.percentage <= 15
-                  ? "bg-emerald-50 text-emerald-700 ring-emerald-200/70"
+                  ? "text-[var(--semantic-emerald)]"
                   : overlapInfo.percentage <= 29
-                    ? "bg-amber-50 text-amber-800 ring-amber-200/70"
-                    : "bg-rose-50 text-rose-700 ring-rose-200/70"
+                    ? "text-[var(--semantic-amber)]"
+                    : "text-[var(--semantic-rose)]"
               }`}
             >
-              Wording overlap vs. last report: {overlapInfo.percentage}%
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  overlapInfo.percentage <= 15
+                    ? "bg-[var(--semantic-emerald)]"
+                    : overlapInfo.percentage <= 29
+                      ? "bg-[var(--semantic-amber)]"
+                      : "bg-[var(--semantic-rose)]"
+                }`}
+              />
+              Wording overlap: {overlapInfo.percentage}%
             </span>
           )}
 
-          <span className="ml-auto hidden text-[10px] text-slate-400 sm:inline">
-            Click any section heading to jump to edit it
+          <span className="ml-auto hidden text-[10px] text-[var(--text-muted)] sm:inline">
+            Click any section heading to edit
           </span>
         </div>
       </div>
@@ -256,7 +282,7 @@ export default function ReportPreview({
       <div className="slim-scroll flex-1 overflow-y-auto p-4">
         <div className="mx-auto max-w-4xl space-y-3">
           {/* Header Metadata Summary */}
-          <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs">
+          <div className="animate-stagger-in rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-3.5 shadow-[var(--shadow-card)]">
             <div className="mb-2 flex items-center justify-between">
               <SectionJumpHeading
                 title="Header Metadata"
@@ -267,26 +293,29 @@ export default function ReportPreview({
             <div className="grid gap-1.5 text-xs sm:grid-cols-2">
               {HEADER_METADATA_FIELDS.map((field) => (
                 <div key={field.key} className={field.span === 2 ? "sm:col-span-2" : ""}>
-                  <span className="font-semibold text-slate-500">{field.label}</span>{" "}
-                  <span className="text-slate-800">{report[field.key] || "—"}</span>
+                  <span className="font-medium text-[var(--text-muted)]">{field.label}</span>{" "}
+                  <span className="text-[var(--text-primary)]">{report[field.key] || "—"}</span>
                 </div>
               ))}
             </div>
           </div>
 
-          {/* Document Title Pill */}
-          <div className="text-center text-[11px] font-bold uppercase tracking-wider text-slate-400">
+          {/* Document Title Divider */}
+          <div className="py-1 text-center text-[11px] font-semibold uppercase tracking-widest text-[var(--text-muted)]">
             {REPORT_TITLE_DIVIDER}
           </div>
 
           {/* Sections 1–12 rendered verbatim from reportQuestions.js */}
-          {REPORT_SECTIONS.map((section) => {
+          {REPORT_SECTIONS.map((section, sectionIdx) => {
+            const staggerStyle = { animationDelay: `${Math.min(sectionIdx * 28, 220)}ms` };
+
             if (section.kind === "narrative-group") {
               const parts = splitVerbatimLabel(section.heading);
               return (
                 <div
                   key={section.id}
-                  className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-xs"
+                  style={staggerStyle}
+                  className="animate-stagger-in space-y-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 shadow-[var(--shadow-card)]"
                 >
                   <SectionJumpHeading
                     title={parts.title}
@@ -297,23 +326,24 @@ export default function ReportPreview({
                   {section.fields.map((field) => (
                     <div
                       key={field.key}
-                      className="space-y-1.5 border-t border-slate-100 pt-2.5"
+                      className="space-y-1.5 border-t border-[var(--border-subtle)] pt-2.5"
                     >
                       <div className="flex items-start justify-between gap-2">
                         <label
                           htmlFor={`preview-${field.key}`}
-                          className="text-xs font-semibold text-teal-900"
+                          className="text-xs font-medium text-[var(--text-secondary)]"
                         >
                           {field.label}
                         </label>
                         <CopyBtn itemKey={field.key} value={report[field.key]} />
                       </div>
-                      <textarea
+                      <AutoGrowTextarea
                         id={`preview-${field.key}`}
-                        rows={4}
                         value={report[field.key] || ""}
                         onChange={(e) => onUpdateField(field.key, e.target.value)}
-                        className="slim-scroll w-full resize-y rounded-lg border border-slate-200 bg-slate-50/50 px-3 py-2 text-[13px] leading-relaxed text-slate-800 transition focus:border-teal-500 focus:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40"
+                        emptyMinHeight={68}
+                        minHeight={88}
+                        className="fr-input text-sm leading-relaxed"
                       />
                     </div>
                   ))}
@@ -327,7 +357,8 @@ export default function ReportPreview({
               return (
                 <div
                   key={section.id}
-                  className="space-y-2 rounded-xl border border-slate-200 bg-white p-4 shadow-xs"
+                  style={staggerStyle}
+                  className="animate-stagger-in space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 shadow-[var(--shadow-card)]"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <SectionJumpHeading
@@ -338,12 +369,13 @@ export default function ReportPreview({
                     />
                     <CopyBtn itemKey={field.key} value={report[field.key]} />
                   </div>
-                  <textarea
+                  <AutoGrowTextarea
                     id={`preview-${field.key}`}
-                    rows={field.key === "concerns" ? 2 : 4}
                     value={report[field.key] || ""}
                     onChange={(e) => onUpdateField(field.key, e.target.value)}
-                    className="slim-scroll w-full resize-y rounded-lg border border-slate-200 bg-slate-50/50 px-3 py-2 text-[13px] leading-relaxed text-slate-800 transition focus:border-teal-500 focus:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40"
+                    emptyMinHeight={field.key === "concerns" ? 48 : 68}
+                    minHeight={field.key === "concerns" ? 56 : 88}
+                    className="fr-input text-sm leading-relaxed"
                   />
                 </div>
               );
@@ -353,7 +385,8 @@ export default function ReportPreview({
               return (
                 <div
                   key={section.id}
-                  className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-xs"
+                  style={staggerStyle}
+                  className="animate-stagger-in space-y-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 shadow-[var(--shadow-card)]"
                 >
                   <SectionJumpHeading
                     title={section.heading}
@@ -362,21 +395,32 @@ export default function ReportPreview({
                   />
                   <div className="grid gap-2 text-xs sm:grid-cols-3">
                     {section.annualFields.map((af) => (
-                      <div key={af.key} className="rounded-lg bg-slate-50 p-2.5">
-                        <span className="block text-[10px] font-semibold text-slate-500">
+                      <div
+                        key={af.key}
+                        className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-2.5"
+                      >
+                        <span className="block text-[10px] font-medium text-[var(--text-muted)]">
                           {af.label}
                         </span>
-                        <span className="text-slate-800">{report[af.key] || "—"}</span>
+                        <span className="tabular-nums text-[var(--text-primary)]">
+                          {report[af.key] || "—"}
+                        </span>
                       </div>
                     ))}
                   </div>
-                  <div className="space-y-1 border-t border-slate-100 pt-2">
-                    <p className="text-xs font-semibold text-slate-700">{section.subheading}</p>
-                    <p className="text-[11px] text-slate-500">{section.subheadingHelper}</p>
-                    <p className="text-xs text-slate-700">
+                  <div className="space-y-1 border-t border-[var(--border-subtle)] pt-2">
+                    <p className="text-xs font-medium text-[var(--text-primary)]">
+                      {section.subheading}
+                    </p>
+                    <p className="text-[11px] text-[var(--text-muted)]">
+                      {section.subheadingHelper}
+                    </p>
+                    <p className="text-xs text-[var(--text-secondary)]">
                       Entries to populate:{" "}
-                      <span className="font-semibold">{report.appointments?.length || 0}</span>{" "}
-                      <span className="text-slate-400">
+                      <span className="font-semibold tabular-nums text-[var(--text-primary)]">
+                        {report.appointments?.length || 0}
+                      </span>{" "}
+                      <span className="text-[var(--text-muted)]">
                         (5 pre-built slots; extras append automatically)
                       </span>
                     </p>
@@ -406,7 +450,8 @@ export default function ReportPreview({
               return (
                 <div
                   key={section.id}
-                  className="space-y-2 rounded-xl border border-slate-200 bg-white p-4 shadow-xs"
+                  style={staggerStyle}
+                  className="animate-stagger-in space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 shadow-[var(--shadow-card)]"
                 >
                   <SectionJumpHeading
                     title={parts.title}
@@ -415,33 +460,39 @@ export default function ReportPreview({
                     onJumpToSection={onJumpToSection}
                   />
                   {entries.length === 0 ? (
-                    <p className="text-xs font-semibold italic text-slate-700">
+                    <p className="text-xs font-medium italic text-[var(--text-secondary)]">
                       Date: {summaryLine}
                     </p>
                   ) : (
                     <div className="space-y-2">
-                      <p className="text-xs italic underline text-slate-800">{summaryLine}</p>
+                      <p className="text-xs italic underline text-[var(--text-primary)]">
+                        {summaryLine}
+                      </p>
                       {entries.map((v, idx) => (
                         <div
                           key={idx}
-                          className="space-y-0.5 rounded-lg bg-slate-50 p-2.5 text-xs text-slate-700"
+                          className="space-y-0.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-2.5 text-xs text-[var(--text-secondary)]"
                         >
                           <p>
-                            <span className="font-bold italic text-slate-800">Date:</span>{" "}
+                            <span className="font-semibold italic text-[var(--text-primary)]">
+                              Date:
+                            </span>{" "}
                             {v.date || ""}
                           </p>
                           <p>
-                            <span className="font-bold italic text-slate-800">
+                            <span className="font-semibold italic text-[var(--text-primary)]">
                               Visit with who:
                             </span>{" "}
                             {v.visit_with || ""}
                           </p>
                           <p>
-                            <span className="font-bold italic text-slate-800">Location:</span>{" "}
+                            <span className="font-semibold italic text-[var(--text-primary)]">
+                              Location:
+                            </span>{" "}
                             {v.location || ""}
                           </p>
                           <p>
-                            <span className="font-bold italic text-slate-800">
+                            <span className="font-semibold italic text-[var(--text-primary)]">
                               Behaviors upon return:
                             </span>{" "}
                             {v.behaviors_upon_return || ""}
@@ -460,7 +511,8 @@ export default function ReportPreview({
               return (
                 <div
                   key={section.id}
-                  className="space-y-2 rounded-xl border border-slate-200 bg-white p-4 shadow-xs"
+                  style={staggerStyle}
+                  className="animate-stagger-in space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 shadow-[var(--shadow-card)]"
                 >
                   <SectionJumpHeading
                     title={parts.title}
@@ -469,19 +521,19 @@ export default function ReportPreview({
                     onJumpToSection={onJumpToSection}
                   />
                   {count === 0 ? (
-                    <p className="text-xs text-slate-500">Outputs: NONE</p>
+                    <p className="text-xs text-[var(--text-muted)]">Outputs: NONE</p>
                   ) : (
                     <div className="space-y-2">
                       {report.respite_relief.map((r, idx) => (
                         <div
                           key={idx}
-                          className="rounded-lg bg-slate-50 p-2.5 text-xs text-slate-700"
+                          className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-2.5 text-xs text-[var(--text-secondary)]"
                         >
-                          <p className="font-semibold text-slate-800">
+                          <p className="font-semibold text-[var(--text-primary)]">
                             {(r.date || "").toUpperCase() || `Entry #${idx + 1}`}
                           </p>
                           {r.schedule_details && <p>{r.schedule_details}</p>}
-                          <p className="text-slate-600">
+                          <p className="text-[var(--text-muted)]">
                             ({[r.provider_name, r.phone, r.address].filter(Boolean).join(", ")})
                           </p>
                           {r.behaviors_noted && (
@@ -501,7 +553,8 @@ export default function ReportPreview({
               return (
                 <div
                   key={section.id}
-                  className="space-y-2 rounded-xl border border-slate-200 bg-white p-4 text-xs shadow-xs"
+                  style={staggerStyle}
+                  className="animate-stagger-in space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 text-xs shadow-[var(--shadow-card)]"
                 >
                   <SectionJumpHeading
                     title={section.heading}
@@ -510,19 +563,21 @@ export default function ReportPreview({
                   />
                   <div className="grid gap-2 sm:grid-cols-2">
                     <div>
-                      <span className="font-semibold text-slate-500">Date:</span>{" "}
-                      <span className="text-slate-800">
+                      <span className="font-medium text-[var(--text-muted)]">Date:</span>{" "}
+                      <span className="tabular-nums text-[var(--text-primary)]">
                         {report.report_date || report.month_year || "—"}
                       </span>
                     </div>
                     <div>
-                      <span className="font-semibold text-slate-500">Foster Parent(s):</span>{" "}
-                      <span className="text-slate-800">
+                      <span className="font-medium text-[var(--text-muted)]">
+                        Foster Parent(s):
+                      </span>{" "}
+                      <span className="text-[var(--text-primary)]">
                         {report.foster_parents_signature_names || "—"}
                       </span>
                     </div>
                   </div>
-                  <p className="text-[11px] text-slate-500">{section.signatureNote}</p>
+                  <p className="text-[11px] text-[var(--text-muted)]">{section.signatureNote}</p>
                 </div>
               );
             }

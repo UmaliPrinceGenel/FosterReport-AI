@@ -1,15 +1,17 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
-  CheckCircle2,
+  Check,
   Circle,
+  Eraser,
   Lock,
+  PenLine,
   Plus,
   ShieldCheck,
   SlidersHorizontal,
-  Sparkles,
   Trash2,
+  X,
 } from "lucide-react";
 import {
   AI_HELPER_SETTINGS,
@@ -23,22 +25,173 @@ import {
 } from "../data/sampleNotes";
 import { FORM_TABS, getTabStatus, splitVerbatimLabel } from "../data/formTabs";
 import { getNarrativeName } from "../utils/privacyMask";
+import AutoGrowTextarea from "./AutoGrowTextarea";
 
-const inputClass =
-  "w-full rounded-lg border border-slate-200 bg-slate-50/60 px-2.5 py-1.5 text-sm text-slate-800 placeholder:text-slate-400 transition focus:border-teal-500 focus:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40";
+const AI_PLACEHOLDER_OVERRIDES = {
+  child_age_stage: "e.g., 17 months / toddler",
+  preferred_name: "Auto: first word of full name",
+};
+
+function isFilledStr(val) {
+  return typeof val === "string" && val.trim().length > 0;
+}
+
+function hasTabInput(tabId, formData) {
+  switch (tabId) {
+    case "setup":
+      return (
+        (formData.pronouns && formData.pronouns !== "they/them") ||
+        [
+          formData.child_age_stage,
+          formData.preferred_name,
+          formData.month_year,
+          formData.child_name,
+          formData.foster_home_parents,
+          formData.support_worker,
+          formData.case_worker,
+        ].some(isFilledStr)
+      );
+    case "routines":
+      return [
+        formData.hygiene,
+        formData.toileting,
+        formData.eating_nutrition,
+        formData.sleeping,
+      ].some(isFilledStr);
+    case "developmental":
+      return [
+        formData.fine_gross_motor,
+        formData.movement,
+        formData.communication,
+        formData.problem_solving,
+        formData.personal_social,
+      ].some(isFilledStr);
+    case "behavior":
+      return [
+        formData.behaviors,
+        formData.strengths_achievements,
+        formData.concerns,
+      ].some(isFilledStr);
+    case "school":
+      return [
+        formData.school_daycare,
+        formData.community_involvement,
+        formData.indigenous_cultural,
+      ].some(isFilledStr);
+    case "appointments": {
+      const hasAnnual = [
+        formData.annual_medical_date,
+        formData.annual_dental_date,
+        formData.annual_optical_date,
+      ].some(isFilledStr);
+      const hasSlotData =
+        Array.isArray(formData.appointments) &&
+        formData.appointments.some((row) => Object.values(row || {}).some(isFilledStr));
+      return hasAnnual || hasSlotData;
+    }
+    case "visits":
+      return (
+        (Array.isArray(formData.family_visits) && formData.family_visits.length > 0) ||
+        (Array.isArray(formData.respite_relief) && formData.respite_relief.length > 0)
+      );
+    case "footer":
+      return [formData.report_date, formData.foster_parents_signature_names].some(isFilledStr);
+    default:
+      return false;
+  }
+}
+
+function ClearSectionControl({
+  hasContent,
+  isConfirming,
+  isPaused,
+  onHoverChange,
+  onStartConfirm,
+  onConfirm,
+  onCancel,
+}) {
+  if (!hasContent) {
+    return (
+      <button
+        type="button"
+        disabled
+        className="inline-flex h-7 shrink-0 cursor-not-allowed items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-transparent px-2 text-[11px] font-medium text-[var(--text-muted)] opacity-45"
+      >
+        <Eraser className="h-3 w-3 shrink-0" />
+        Clear section
+      </button>
+    );
+  }
+
+  if (isConfirming) {
+    return (
+      <div
+        onMouseEnter={() => onHoverChange?.(true)}
+        onMouseLeave={() => onHoverChange?.(false)}
+        className="animate-fade-slide-up relative inline-flex shrink-0 items-center gap-2 overflow-hidden rounded-lg border border-[var(--semantic-rose-border)] bg-[var(--semantic-rose-bg)] py-1 pl-2.5 pr-1 text-[11px]"
+      >
+        <span className="font-medium text-[var(--semantic-rose)]">
+          Clear this section?
+        </span>
+        <button
+          type="button"
+          onClick={onConfirm}
+          className="btn-destructive fr-btn-press inline-flex h-[30px] items-center rounded-md border border-[var(--semantic-rose-border)] bg-rose-500/15 px-2.5 text-[11px] font-semibold text-[var(--semantic-rose)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--semantic-rose)]"
+        >
+          Confirm
+        </button>
+        <button
+          type="button"
+          onClick={onCancel}
+          aria-label="Cancel clear section"
+          title="Cancel (Esc)"
+          className="clear-cancel-btn inline-flex min-h-[30px] min-w-[30px] items-center justify-center rounded-md text-[var(--semantic-rose)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+        >
+          <X className="h-4 w-4" strokeWidth={2.25} />
+        </button>
+        <span
+          aria-hidden="true"
+          className="countdown-bar absolute bottom-0 left-0 h-[2px] w-full bg-[var(--semantic-rose)]/70"
+          style={{
+            animationDuration: "3500ms",
+            animationPlayState: isPaused ? "paused" : "running",
+          }}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={onStartConfirm}
+      className="btn-ghost fr-btn-press inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-transparent px-2 text-[11px] font-medium text-[var(--text-secondary)] hover:border-[var(--semantic-rose-border)] hover:bg-[var(--semantic-rose-bg)] hover:text-[var(--semantic-rose)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+    >
+      <Eraser className="h-3 w-3 shrink-0" />
+      Clear section
+    </button>
+  );
+}
 
 function ModeBadge({ type }) {
   if (type === "local") {
     return (
-      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-emerald-200/70">
+      <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--semantic-emerald-border)] bg-[var(--semantic-emerald-bg)] px-2 py-0.5 text-[10px] font-medium text-[var(--semantic-emerald)]">
         <Lock className="h-2.5 w-2.5" />
         Local only
       </span>
     );
   }
+  if (type === "ai-only") {
+    return (
+      <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2 py-0.5 text-[10px] font-medium text-[var(--accent-text)]">
+        AI-only
+      </span>
+    );
+  }
   return (
-    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-teal-50 px-2 py-0.5 text-[10px] font-semibold text-teal-800 ring-1 ring-teal-200/70">
-      <Sparkles className="h-2.5 w-2.5" />
+    <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
+      <PenLine className="h-2.5 w-2.5 text-[var(--accent-text)]" />
       AI-expanded
     </span>
   );
@@ -48,8 +201,10 @@ function NarrativeCard({
   field,
   value,
   onChange,
-  textareaClass = "h-28",
+  minHeight = 84,
+  emptyMinHeight = 60,
   extraHint,
+  inlineBadge,
   className = "",
 }) {
   const { title, detail } = splitVerbatimLabel(field.label);
@@ -57,28 +212,40 @@ function NarrativeCard({
 
   return (
     <div
-      className={`flex flex-col rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs ${className}`}
+      className={`flex flex-col rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-3.5 shadow-[var(--shadow-card)] transition-colors hover:border-[var(--border-hover)] ${className}`}
     >
-      <div className="mb-1.5">
-        <label
-          htmlFor={`field-${field.key}`}
-          className="block text-sm font-semibold leading-snug text-slate-800"
-        >
-          {title}
-        </label>
+      <div className="mb-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label
+            htmlFor={`field-${field.key}`}
+            className="block text-sm font-semibold leading-snug text-[var(--text-primary)]"
+          >
+            {title}
+          </label>
+          {inlineBadge && (
+            <span className="inline-flex shrink-0 items-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
+              {inlineBadge}
+            </span>
+          )}
+        </div>
         {fullDetail && (
-          <p className="mt-0.5 text-[11px] leading-snug text-slate-500">{fullDetail}</p>
+          <p className="mt-0.5 text-[11px] leading-snug text-[var(--text-secondary)]">
+            {fullDetail}
+          </p>
         )}
         {extraHint && (
-          <p className="mt-0.5 text-[11px] italic text-teal-700">{extraHint}</p>
+          <p className="mt-0.5 text-[11px] italic text-[var(--accent-text)]">{extraHint}</p>
         )}
       </div>
-      <textarea
+      <AutoGrowTextarea
         id={`field-${field.key}`}
         value={value}
         onChange={(e) => onChange(field.key, e.target.value)}
         placeholder={field.placeholder}
-        className={`${inputClass} slim-scroll flex-1 resize-none text-[13px] leading-relaxed ${textareaClass}`}
+        emptyMinHeight={emptyMinHeight}
+        minHeight={minHeight}
+        maxHeight={240}
+        className="fr-input slim-scroll text-sm leading-relaxed"
       />
     </div>
   );
@@ -97,6 +264,7 @@ export default function ReportForm({
   onChangeAppointments,
   onChangeFamilyVisits,
   onChangeRespite,
+  onClearSection,
   onGenerate,
   validationErrors,
 }) {
@@ -104,6 +272,106 @@ export default function ReportForm({
   const [activeVisitIdx, setActiveVisitIdx] = useState(0);
   const [activeRespiteIdx, setActiveRespiteIdx] = useState(0);
   const [visitsSubTab, setVisitsSubTab] = useState("family"); // used when in Split View
+  const [confirmClearTab, setConfirmClearTab] = useState(null);
+  const [isConfirmHovered, setIsConfirmHovered] = useState(false);
+  const confirmTimerRef = useRef(null);
+  const confirmStartedAtRef = useRef(0);
+  const confirmRemainingRef = useRef(3500);
+
+  const clearConfirmTimer = () => {
+    if (confirmTimerRef.current) {
+      window.clearTimeout(confirmTimerRef.current);
+      confirmTimerRef.current = null;
+    }
+  };
+
+  const scheduleConfirmTimeout = (ms) => {
+    clearConfirmTimer();
+    confirmStartedAtRef.current = Date.now();
+    confirmRemainingRef.current = ms;
+    confirmTimerRef.current = window.setTimeout(() => {
+      setConfirmClearTab(null);
+      setIsConfirmHovered(false);
+      confirmTimerRef.current = null;
+    }, ms);
+  };
+
+  // Auto-cancel inline confirm on tab change
+  useEffect(() => {
+    clearConfirmTimer();
+    setConfirmClearTab(null);
+    setIsConfirmHovered(false);
+  }, [activeTab]);
+
+  // Allow Escape key to cancel inline confirm immediately
+  useEffect(() => {
+    if (!confirmClearTab) return;
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        clearConfirmTimer();
+        setConfirmClearTab(null);
+        setIsConfirmHovered(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [confirmClearTab]);
+
+  useEffect(() => {
+    return () => clearConfirmTimer();
+  }, []);
+
+  const startClearConfirm = (tabId) => {
+    setConfirmClearTab(tabId);
+    setIsConfirmHovered(false);
+    scheduleConfirmTimeout(3500);
+  };
+
+  const handleConfirmHoverChange = (hovering) => {
+    if (!confirmClearTab) return;
+    setIsConfirmHovered(hovering);
+    if (hovering) {
+      if (confirmTimerRef.current) {
+        window.clearTimeout(confirmTimerRef.current);
+        confirmTimerRef.current = null;
+        const elapsed = Date.now() - confirmStartedAtRef.current;
+        confirmRemainingRef.current = Math.max(250, confirmRemainingRef.current - elapsed);
+      }
+    } else {
+      scheduleConfirmTimeout(confirmRemainingRef.current);
+    }
+  };
+
+  const cancelClearConfirm = () => {
+    clearConfirmTimer();
+    setConfirmClearTab(null);
+    setIsConfirmHovered(false);
+  };
+
+  const executeClearSection = (tabId) => {
+    clearConfirmTimer();
+    setConfirmClearTab(null);
+    setIsConfirmHovered(false);
+    if (tabId === "appointments") setActiveApptIdx(0);
+    if (tabId === "visits") {
+      setActiveVisitIdx(0);
+      setActiveRespiteIdx(0);
+    }
+    onClearSection?.(tabId);
+  };
+
+  const renderClearSectionBtn = (tabId) => (
+    <ClearSectionControl
+      hasContent={hasTabInput(tabId, formData)}
+      isConfirming={confirmClearTab === tabId}
+      isPaused={isConfirmHovered}
+      onHoverChange={handleConfirmHoverChange}
+      onStartConfirm={() => startClearConfirm(tabId)}
+      onConfirm={() => executeClearSection(tabId)}
+      onCancel={cancelClearConfirm}
+    />
+  );
 
   const currentTabIndex = Math.max(
     0,
@@ -169,12 +437,20 @@ export default function ReportForm({
   };
   const handleAddAppointment = () => {
     const nextIdx = formData.appointments.length;
-    onChangeAppointments([...formData.appointments, { ...EMPTY_APPOINTMENT }]);
+    onChangeAppointments([...formData.appointments, { ...EMPTY_APPOINTMENT }], {
+      discrete: true,
+      label: "Added appointment",
+    });
     setActiveApptIdx(nextIdx);
   };
   const handleRemoveAppointment = (idx) => {
     const next = formData.appointments.filter((_, i) => i !== idx);
-    onChangeAppointments(next);
+    onChangeAppointments(next, {
+      discrete: true,
+      label: `Removed Slot ${idx + 1}`,
+      toast: `Removed appointment slot #${idx + 1}`,
+      undoable: true,
+    });
     setActiveApptIdx(Math.max(0, Math.min(idx, next.length - 1)));
   };
 
@@ -186,12 +462,20 @@ export default function ReportForm({
   };
   const handleAddFamilyVisit = () => {
     const nextIdx = visitEntries.length;
-    onChangeFamilyVisits([...visitEntries, { ...EMPTY_FAMILY_VISIT }]);
+    onChangeFamilyVisits([...visitEntries, { ...EMPTY_FAMILY_VISIT }], {
+      discrete: true,
+      label: "Added family visit",
+    });
     setActiveVisitIdx(nextIdx);
   };
   const handleRemoveFamilyVisit = (idx) => {
     const next = visitEntries.filter((_, i) => i !== idx);
-    onChangeFamilyVisits(next);
+    onChangeFamilyVisits(next, {
+      discrete: true,
+      label: `Removed Visit ${idx + 1}`,
+      toast: `Removed family visit #${idx + 1}`,
+      undoable: true,
+    });
     setActiveVisitIdx(Math.max(0, Math.min(idx, next.length - 1)));
   };
 
@@ -203,12 +487,20 @@ export default function ReportForm({
   };
   const handleAddRespite = () => {
     const nextIdx = respiteEntries.length;
-    onChangeRespite([...respiteEntries, { ...EMPTY_RESPITE }]);
+    onChangeRespite([...respiteEntries, { ...EMPTY_RESPITE }], {
+      discrete: true,
+      label: "Added respite entry",
+    });
     setActiveRespiteIdx(nextIdx);
   };
   const handleRemoveRespite = (idx) => {
     const next = respiteEntries.filter((_, i) => i !== idx);
-    onChangeRespite(next);
+    onChangeRespite(next, {
+      discrete: true,
+      label: `Removed Respite ${idx + 1}`,
+      toast: `Removed respite entry #${idx + 1}`,
+      undoable: true,
+    });
     setActiveRespiteIdx(Math.max(0, Math.min(idx, next.length - 1)));
   };
 
@@ -240,23 +532,33 @@ export default function ReportForm({
 
   const isSplitView = viewMode === "split";
 
+  const slotPillClass = (active) =>
+    `fr-btn-press rounded-lg px-2.5 py-1 text-xs font-medium tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] ${
+      active
+        ? "bg-[var(--accent)] text-white"
+        : "border border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[var(--text-secondary)] hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]"
+    }`;
+
+  const addDashedBtnClass =
+    "fr-btn-press inline-flex items-center gap-1 rounded-lg border border-dashed border-[var(--border-hover)] bg-transparent px-2.5 py-1 text-xs font-medium text-[var(--accent-text)] hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]";
+
   const renderFamilyVisitsPanel = () => {
     const activeVisit = visitEntries[activeVisitIdx];
     return (
-      <div className="flex min-h-0 flex-1 flex-col rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs">
+      <div className="flex min-h-0 flex-1 flex-col rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-3.5 shadow-[var(--shadow-card)]">
         <div className="mb-2 flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <h3 className="text-sm font-semibold text-slate-800">
+            <h3 className="text-sm font-semibold text-[var(--text-primary)]">
               {splitVerbatimLabel(visitsSection.heading).title}
             </h3>
-            <p className="text-[11px] leading-snug text-slate-500">
+            <p className="text-[11px] leading-snug text-[var(--text-secondary)]">
               {splitVerbatimLabel(visitsSection.heading).detail}
             </p>
           </div>
           <ModeBadge type="local" />
         </div>
 
-        <p className="mb-2.5 rounded-lg bg-slate-100 px-2.5 py-1 text-[11px] font-medium text-slate-600">
+        <p className="mb-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2.5 py-1.5 text-[11px] font-medium tabular-nums text-[var(--text-secondary)]">
           {visitCountSummary}
         </p>
 
@@ -267,11 +569,7 @@ export default function ReportForm({
               key={idx}
               type="button"
               onClick={() => setActiveVisitIdx(idx)}
-              className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 ${
-                idx === activeVisitIdx
-                  ? "bg-teal-700 text-white shadow-xs"
-                  : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-              }`}
+              className={slotPillClass(idx === activeVisitIdx)}
             >
               Visit {idx + 1}
             </button>
@@ -279,7 +577,7 @@ export default function ReportForm({
           <button
             type="button"
             onClick={handleAddFamilyVisit}
-            className="inline-flex items-center gap-1 rounded-lg border border-dashed border-teal-300 bg-teal-50/70 px-2.5 py-1 text-xs font-semibold text-teal-800 transition hover:bg-teal-100"
+            className={addDashedBtnClass}
           >
             <Plus className="h-3 w-3" />
             Add
@@ -287,27 +585,30 @@ export default function ReportForm({
         </div>
 
         {!activeVisit ? (
-          <div className="flex flex-1 flex-col items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50/50 p-4 text-center">
-            <p className="text-xs text-slate-500">{visitsSection.emptyHint}</p>
+          <div className="flex flex-1 flex-col items-center justify-center rounded-lg border border-dashed border-[var(--border-subtle)] bg-[var(--bg-inset)] p-4 text-center">
+            <p className="text-xs text-[var(--text-muted)]">{visitsSection.emptyHint}</p>
             <button
               type="button"
               onClick={handleAddFamilyVisit}
-              className="mt-2.5 inline-flex items-center gap-1 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-teal-800"
+              className="fr-btn-press mt-2.5 inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[var(--accent-hover)]"
             >
               <Plus className="h-3.5 w-3.5" />
               Add Family Visit
             </button>
           </div>
         ) : (
-          <div className="flex flex-1 flex-col space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-700">
+          <div
+            key={`visit-slot-${activeVisitIdx}`}
+            className="animate-fade-slide-up flex flex-1 flex-col space-y-2.5"
+          >
+            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-1.5">
+              <span className="text-xs font-semibold text-[var(--text-primary)]">
                 Family Visit #{activeVisitIdx + 1}
               </span>
               <button
                 type="button"
                 onClick={() => handleRemoveFamilyVisit(activeVisitIdx)}
-                className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
+                className="fr-btn-press inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)] hover:bg-[var(--semantic-rose-bg)] hover:text-[var(--semantic-rose)]"
               >
                 <Trash2 className="h-3 w-3" />
                 Remove
@@ -316,18 +617,20 @@ export default function ReportForm({
             <div className="grid gap-2.5 sm:grid-cols-2">
               {visitsSection.cardFields.map((cf) => (
                 <div key={cf.key} className={cf.span === 2 ? "sm:col-span-2" : ""}>
-                  <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                  <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
                     {cf.label}
                   </label>
                   {cf.type === "textarea" ? (
-                    <textarea
-                      rows={2}
+                    <AutoGrowTextarea
                       value={activeVisit[cf.key] || ""}
                       onChange={(e) =>
                         handleFamilyVisitField(activeVisitIdx, cf.key, e.target.value)
                       }
                       placeholder={cf.placeholder}
-                      className={`${inputClass} resize-none`}
+                      emptyMinHeight={56}
+                      minHeight={72}
+                      maxHeight={240}
+                      className="fr-input slim-scroll text-sm leading-relaxed"
                     />
                   ) : (
                     <input
@@ -337,7 +640,7 @@ export default function ReportForm({
                         handleFamilyVisitField(activeVisitIdx, cf.key, e.target.value)
                       }
                       placeholder={cf.placeholder}
-                      className={inputClass}
+                      className="fr-input text-[13px]"
                     />
                   )}
                 </div>
@@ -353,11 +656,15 @@ export default function ReportForm({
     const activeRespite = respiteEntries[activeRespiteIdx];
     const headingParts = splitVerbatimLabel(respiteSection.heading);
     return (
-      <div className="flex min-h-0 flex-1 flex-col rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs">
+      <div className="flex min-h-0 flex-1 flex-col rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-3.5 shadow-[var(--shadow-card)]">
         <div className="mb-2 flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <h3 className="text-sm font-semibold text-slate-800">{headingParts.title}</h3>
-            <p className="text-[11px] leading-snug text-slate-500">{headingParts.detail}</p>
+            <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+              {headingParts.title}
+            </h3>
+            <p className="text-[11px] leading-snug text-[var(--text-secondary)]">
+              {headingParts.detail}
+            </p>
           </div>
           <ModeBadge type="local" />
         </div>
@@ -369,11 +676,7 @@ export default function ReportForm({
               key={idx}
               type="button"
               onClick={() => setActiveRespiteIdx(idx)}
-              className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 ${
-                idx === activeRespiteIdx
-                  ? "bg-teal-700 text-white shadow-xs"
-                  : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-              }`}
+              className={slotPillClass(idx === activeRespiteIdx)}
             >
               Respite {idx + 1}
             </button>
@@ -381,7 +684,7 @@ export default function ReportForm({
           <button
             type="button"
             onClick={handleAddRespite}
-            className="inline-flex items-center gap-1 rounded-lg border border-dashed border-teal-300 bg-teal-50/70 px-2.5 py-1 text-xs font-semibold text-teal-800 transition hover:bg-teal-100"
+            className={addDashedBtnClass}
           >
             <Plus className="h-3 w-3" />
             Add
@@ -389,49 +692,54 @@ export default function ReportForm({
         </div>
 
         {!activeRespite ? (
-          <div className="flex flex-1 flex-col items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50/50 p-4 text-center">
-            <p className="text-xs text-slate-500">
+          <div className="flex flex-1 flex-col items-center justify-center rounded-lg border border-dashed border-[var(--border-subtle)] bg-[var(--bg-inset)] p-4 text-center">
+            <p className="text-xs text-[var(--text-muted)]">
               No respite/relief entries added (outputs NONE in the .docx).
             </p>
             <button
               type="button"
               onClick={handleAddRespite}
-              className="mt-2.5 inline-flex items-center gap-1 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-teal-800"
+              className="fr-btn-press mt-2.5 inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[var(--accent-hover)]"
             >
               <Plus className="h-3.5 w-3.5" />
               Add Respite Entry
             </button>
           </div>
         ) : (
-          <div className="flex flex-1 flex-col space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-700">
+          <div
+            key={`respite-slot-${activeRespiteIdx}`}
+            className="animate-fade-slide-up flex flex-1 flex-col space-y-2.5"
+          >
+            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-1.5">
+              <span className="text-xs font-semibold text-[var(--text-primary)]">
                 Respite/Relief #{activeRespiteIdx + 1}
               </span>
               <button
                 type="button"
                 onClick={() => handleRemoveRespite(activeRespiteIdx)}
-                className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
+                className="fr-btn-press inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)] hover:bg-[var(--semantic-rose-bg)] hover:text-[var(--semantic-rose)]"
               >
                 <Trash2 className="h-3 w-3" />
                 Remove
               </button>
             </div>
-            <div className="grid gap-2 sm:grid-cols-2">
+            <div className="grid gap-2.5 sm:grid-cols-2">
               {respiteSection.cardFields.map((cf) => (
                 <div key={cf.key} className={cf.span === 2 ? "sm:col-span-2" : ""}>
-                  <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                  <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
                     {cf.label}
                   </label>
                   {cf.type === "textarea" ? (
-                    <textarea
-                      rows={2}
+                    <AutoGrowTextarea
                       value={activeRespite[cf.key] || ""}
                       onChange={(e) =>
                         handleRespiteField(activeRespiteIdx, cf.key, e.target.value)
                       }
                       placeholder={cf.placeholder}
-                      className={`${inputClass} resize-none`}
+                      emptyMinHeight={56}
+                      minHeight={72}
+                      maxHeight={240}
+                      className="fr-input slim-scroll text-sm leading-relaxed"
                     />
                   ) : (
                     <input
@@ -441,7 +749,7 @@ export default function ReportForm({
                         handleRespiteField(activeRespiteIdx, cf.key, e.target.value)
                       }
                       placeholder={cf.placeholder}
-                      className={inputClass}
+                      className="fr-input text-[13px]"
                     />
                   )}
                 </div>
@@ -459,100 +767,355 @@ export default function ReportForm({
         e.preventDefault();
         onGenerate();
       }}
-      className="flex min-h-0 flex-1 flex-col bg-slate-50"
+      className="flex min-h-0 flex-1 flex-col bg-[var(--bg-app)]"
     >
-      {/* Scrollable-if-needed Canvas (fits zero-scroll on 1366x768 & 1440x900) */}
-      <div className="slim-scroll flex-1 overflow-y-auto p-4 lg:p-5">
-        {/* TAB 1: Setup & Header */}
-        {activeTab === "setup" && (
-          <div className="mx-auto max-w-4xl space-y-4">
-            {/* AI Writing Settings horizontal pill-card strip */}
-            <div className="rounded-xl border border-teal-200/80 bg-teal-50/60 p-3.5">
-              <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <SlidersHorizontal className="h-4 w-4 text-teal-700" />
-                  <h2 className="text-xs font-semibold uppercase tracking-wide text-teal-900">
-                    {AI_HELPER_SETTINGS.title}
+      {/* Scrollable-if-needed Canvas with container queries so tight Split View panes stack cleanly */}
+      <div className="slim-scroll @container flex-1 overflow-y-auto p-4 lg:p-5">
+        <div key={activeTab} className="animate-fade-slide-up min-h-full">
+          {/* TAB 1: Setup & Header */}
+          {activeTab === "setup" && (
+            <div className="mx-auto max-w-4xl space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                    Setup &amp; Header
                   </h2>
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    Configure AI writing tone and local-only report header metadata.
+                  </p>
                 </div>
-                <ModeBadge type="ai" />
+                {renderClearSectionBtn("setup")}
               </div>
 
-              <div className="grid gap-3 md:grid-cols-3">
-                {AI_HELPER_SETTINGS.fields.map((field) => (
-                  <div key={field.key}>
-                    <label
-                      htmlFor={`field-${field.key}`}
-                      className="mb-1 block text-xs font-medium text-teal-950"
-                    >
-                      {field.label}{" "}
-                      {field.required && <span className="text-rose-500">*</span>}
-                    </label>
-                    {field.type === "select" ? (
-                      <select
-                        id={`field-${field.key}`}
-                        value={formData[field.key] || "they/them"}
-                        onChange={(e) => onChangeField(field.key, e.target.value)}
-                        className={`${inputClass} bg-white`}
-                      >
-                        {field.options.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <>
-                        <input
-                          id={`field-${field.key}`}
-                          type="text"
-                          value={formData[field.key] || ""}
-                          onChange={(e) => onChangeField(field.key, e.target.value)}
-                          placeholder={field.placeholder}
-                          className={`${inputClass} bg-white ${
-                            validationErrors[field.key]
-                              ? "border-rose-400 focus:border-rose-500 focus-visible:ring-rose-500/40"
-                              : ""
-                          }`}
-                        />
-                        {validationErrors[field.key] && (
-                          <p className="mt-1 text-[11px] font-medium text-rose-600">
-                            {validationErrors[field.key]}
-                          </p>
-                        )}
-                      </>
-                    )}
+              {/* AI Writing Settings elevated card with subtle cobalt left accent */}
+              <div className="rounded-xl border border-[var(--border-subtle)] border-l-2 border-l-[var(--accent)] bg-[var(--bg-card)] p-4 shadow-[var(--shadow-card)]">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                    <h2 className="text-xs font-semibold uppercase tracking-wide text-[var(--text-primary)]">
+                      {AI_HELPER_SETTINGS.title}
+                    </h2>
                   </div>
+                  <ModeBadge type="ai-only" />
+                </div>
+
+                <div className="grid items-end gap-3.5 @xl:grid-cols-3">
+                  {AI_HELPER_SETTINGS.fields.map((field) => {
+                    const { title, detail } = splitVerbatimLabel(field.label);
+                    const placeholder =
+                      AI_PLACEHOLDER_OVERRIDES[field.key] || field.placeholder;
+                    return (
+                      <div key={field.key} className="flex flex-col">
+                        <label
+                          htmlFor={`field-${field.key}`}
+                          className="mb-1.5 block"
+                        >
+                          <span className="block text-xs font-medium text-[var(--text-primary)]">
+                            {title}{" "}
+                            {field.required && (
+                              <span className="text-[var(--semantic-rose)]">*</span>
+                            )}
+                          </span>
+                          {detail && (
+                            <span className="block text-[11px] leading-tight text-[var(--text-muted)]">
+                              {detail}
+                            </span>
+                          )}
+                        </label>
+                        {field.type === "select" ? (
+                          <select
+                            id={`field-${field.key}`}
+                            value={formData[field.key] || "they/them"}
+                            onChange={(e) => onChangeField(field.key, e.target.value)}
+                            className="fr-input h-9 text-[13px]"
+                          >
+                            {field.options.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <>
+                            <input
+                              id={`field-${field.key}`}
+                              type="text"
+                              value={formData[field.key] || ""}
+                              onChange={(e) => onChangeField(field.key, e.target.value)}
+                              placeholder={placeholder}
+                              className={`fr-input h-9 text-[13px] ${
+                                validationErrors[field.key] ? "fr-input-error" : ""
+                              }`}
+                            />
+                            {validationErrors[field.key] && (
+                              <p className="mt-1 text-[11px] font-medium text-[var(--semantic-rose)]">
+                                {validationErrors[field.key]}
+                              </p>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Header Metadata (Local only) */}
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 shadow-[var(--shadow-card)]">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                      Report Header Metadata
+                    </h2>
+                    <p className="text-[11px] text-[var(--text-muted)]">
+                      Local only — never sent to AI. Printed at the top of the ENVIROS report.
+                    </p>
+                  </div>
+                  <ModeBadge type="local" />
+                </div>
+
+                <div className="grid gap-3.5 @lg:grid-cols-2">
+                  {HEADER_METADATA_FIELDS.map((field) => (
+                    <div
+                      key={field.key}
+                      className={field.span === 2 ? "@lg:col-span-2" : ""}
+                    >
+                      <label
+                        htmlFor={`field-${field.key}`}
+                        className="mb-1 block text-xs font-medium text-[var(--text-secondary)]"
+                      >
+                        {field.label}{" "}
+                        {field.required && (
+                          <span className="text-[var(--semantic-rose)]">*</span>
+                        )}
+                      </label>
+                      <input
+                        id={`field-${field.key}`}
+                        type="text"
+                        value={formData[field.key] || ""}
+                        onChange={(e) => onChangeField(field.key, e.target.value)}
+                        placeholder={field.placeholder}
+                        className={`fr-input h-9 text-[13px] ${
+                          validationErrors[field.key] ? "fr-input-error" : ""
+                        }`}
+                      />
+                      {validationErrors[field.key] && (
+                        <p className="mt-1 text-[11px] font-medium text-[var(--semantic-rose)]">
+                          {validationErrors[field.key]}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                {/* Sleek dark inset Narrative Name Preview strip */}
+                <div className="mt-4 flex flex-wrap items-center gap-x-3.5 gap-y-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                  <span>
+                    Narrative name preview:{" "}
+                    <strong className="font-medium text-[var(--text-primary)]">
+                      &ldquo;{narrativeNamePreview || "—"}&rdquo;
+                    </strong>
+                  </span>
+                  <span className="text-[var(--border-hover)]">|</span>
+                  <span>
+                    Header name:{" "}
+                    <strong className="font-medium text-[var(--text-primary)]">
+                      &ldquo;{formData.child_name.trim() || "—"}&rdquo;
+                    </strong>
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 2: Routines (2x2 grid) */}
+          {activeTab === "routines" && (
+            <div className="mx-auto flex max-w-5xl flex-col gap-3">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                    {splitVerbatimLabel(routinesSection.heading).title}
+                  </h2>
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    {splitVerbatimLabel(routinesSection.heading).detail}
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <ModeBadge type="ai" />
+                  {renderClearSectionBtn("routines")}
+                </div>
+              </div>
+
+              <div className="grid items-start gap-3.5 @xl:grid-cols-2">
+                {routinesSection.fields.map((field) => (
+                  <NarrativeCard
+                    key={field.key}
+                    field={field}
+                    value={formData[field.key] || ""}
+                    onChange={onChangeField}
+                    emptyMinHeight={60}
+                    minHeight={84}
+                  />
                 ))}
               </div>
             </div>
+          )}
 
-            {/* Header Metadata (Local only) */}
-            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-sm font-semibold text-slate-800">
-                    Report Header Metadata
+          {/* TAB 3: Developmental (2-col + full-width bottom) */}
+          {activeTab === "developmental" && (
+            <div className="mx-auto flex max-w-5xl flex-col gap-3">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                    {splitVerbatimLabel(devSection.heading).title}
                   </h2>
-                  <p className="text-[11px] text-slate-500">
-                    Local only — never sent to AI. Printed at the top of the ENVIROS report.
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    {splitVerbatimLabel(devSection.heading).detail}
                   </p>
                 </div>
-                <ModeBadge type="local" />
+                <div className="flex shrink-0 items-center gap-2">
+                  <ModeBadge type="ai" />
+                  {renderClearSectionBtn("developmental")}
+                </div>
               </div>
 
-              <div className="grid gap-3.5 md:grid-cols-2">
-                {HEADER_METADATA_FIELDS.map((field) => (
-                  <div
+              <div className="grid items-start gap-3 @xl:grid-cols-2">
+                {devSection.fields.map((field, idx) => (
+                  <NarrativeCard
                     key={field.key}
-                    className={field.span === 2 ? "md:col-span-2" : ""}
-                  >
+                    field={field}
+                    value={formData[field.key] || ""}
+                    onChange={onChangeField}
+                    emptyMinHeight={idx === 4 ? 68 : 60}
+                    minHeight={idx === 4 ? 96 : 84}
+                    className={idx === 4 ? "@xl:col-span-2" : ""}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 4: Behavior & Notes */}
+          {activeTab === "behavior" && (
+            <div className="mx-auto flex max-w-5xl flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                    Behavior &amp; Notes
+                  </h2>
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    All names and explicit dates are masked locally before AI expansion.
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <ModeBadge type="ai" />
+                  {renderClearSectionBtn("behavior")}
+                </div>
+              </div>
+
+              <div className="grid items-start gap-3.5 @xl:grid-cols-2">
+                <NarrativeCard
+                  field={behaviorsSection.fields[0]}
+                  value={formData.behaviors || ""}
+                  onChange={onChangeField}
+                  emptyMinHeight={68}
+                  minHeight={96}
+                  className="@xl:col-span-2"
+                />
+                <NarrativeCard
+                  field={strengthsSection.fields[0]}
+                  value={formData.strengths_achievements || ""}
+                  onChange={onChangeField}
+                  emptyMinHeight={60}
+                  minHeight={84}
+                />
+                <NarrativeCard
+                  field={concernsSection.fields[0]}
+                  value={formData.concerns || ""}
+                  onChange={onChangeField}
+                  emptyMinHeight={52}
+                  minHeight={76}
+                  inlineBadge="Blank → outputs NONE"
+                />
+              </div>
+            </div>
+          )}
+
+          {/* TAB 5: School & Community */}
+          {activeTab === "school" && (
+            <div className="mx-auto flex max-w-5xl flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                    School &amp; Community
+                  </h2>
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    Dates you include are automatically masked as <code>[DATE_n]</code> and
+                    restored after generation.
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <ModeBadge type="ai" />
+                  {renderClearSectionBtn("school")}
+                </div>
+              </div>
+
+              <div className="grid items-start gap-3.5 @xl:grid-cols-2">
+                <NarrativeCard
+                  field={schoolSection.fields[0]}
+                  value={formData.school_daycare || ""}
+                  onChange={onChangeField}
+                  emptyMinHeight={68}
+                  minHeight={96}
+                  className="@xl:col-span-2"
+                />
+                <NarrativeCard
+                  field={communitySection.fields[0]}
+                  value={formData.community_involvement || ""}
+                  onChange={onChangeField}
+                  emptyMinHeight={60}
+                  minHeight={84}
+                  extraHint={communitySection.helperText}
+                />
+                <NarrativeCard
+                  field={indigenousSection.fields[0]}
+                  value={formData.indigenous_cultural || ""}
+                  onChange={onChangeField}
+                  emptyMinHeight={60}
+                  minHeight={84}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* TAB 6: Appointments */}
+          {activeTab === "appointments" && (
+            <div className="mx-auto max-w-5xl space-y-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                    {apptSection.heading}
+                  </h2>
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    {apptSection.subheading} — {apptSection.subheadingHelper}
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <ModeBadge type="local" />
+                  {renderClearSectionBtn("appointments")}
+                </div>
+              </div>
+
+              {/* Annual Dates 3-column single row */}
+              <div className="grid gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-3.5 shadow-[var(--shadow-card)] @lg:grid-cols-3">
+                {apptSection.annualFields.map((field) => (
+                  <div key={field.key}>
                     <label
                       htmlFor={`field-${field.key}`}
-                      className="mb-1 block text-xs font-semibold text-slate-700"
+                      className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]"
                     >
-                      {field.label}{" "}
-                      {field.required && <span className="text-rose-500">*</span>}
+                      {field.label}
                     </label>
                     <input
                       id={`field-${field.key}`}
@@ -560,480 +1123,304 @@ export default function ReportForm({
                       value={formData[field.key] || ""}
                       onChange={(e) => onChangeField(field.key, e.target.value)}
                       placeholder={field.placeholder}
-                      className={`${inputClass} ${
-                        validationErrors[field.key]
-                          ? "border-rose-400 focus:border-rose-500 focus-visible:ring-rose-500/40"
-                          : ""
-                      }`}
+                      className="fr-input text-[13px] tabular-nums"
                     />
-                    {validationErrors[field.key] && (
-                      <p className="mt-1 text-[11px] font-medium text-rose-600">
-                        {validationErrors[field.key]}
-                      </p>
-                    )}
                   </div>
                 ))}
               </div>
 
-              {/* Subtle Narrative Name Preview Strip */}
-              <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-lg border border-emerald-200/80 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-900">
-                <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600" />
-                <span>
-                  Narrative name preview:{" "}
-                  <strong className="font-semibold">
-                    &ldquo;{narrativeNamePreview || "—"}&rdquo;
-                  </strong>
-                </span>
-                <span className="text-emerald-300">|</span>
-                <span>
-                  Header name:{" "}
-                  <strong className="font-semibold">
-                    &ldquo;{formData.child_name.trim() || "—"}&rdquo;
-                  </strong>
-                </span>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* TAB 2: Routines (2x2 grid) */}
-        {activeTab === "routines" && (
-          <div className="mx-auto flex h-full max-w-5xl flex-col gap-3">
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <div className="min-w-0">
-                <h2 className="text-sm font-semibold text-slate-800">
-                  {splitVerbatimLabel(routinesSection.heading).title}
-                </h2>
-                <p className="text-xs text-slate-500">
-                  {splitVerbatimLabel(routinesSection.heading).detail}
-                </p>
-              </div>
-              <ModeBadge type="ai" />
-            </div>
-
-            <div className="grid gap-3.5 md:grid-cols-2">
-              {routinesSection.fields.map((field) => (
-                <NarrativeCard
-                  key={field.key}
-                  field={field}
-                  value={formData[field.key] || ""}
-                  onChange={onChangeField}
-                  textareaClass={isSplitView ? "h-28" : "h-36"}
-                />
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* TAB 3: Developmental (2-col + full-width bottom) */}
-        {activeTab === "developmental" && (
-          <div className="mx-auto flex h-full max-w-5xl flex-col gap-3">
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <div className="min-w-0">
-                <h2 className="text-sm font-semibold text-slate-800">
-                  {splitVerbatimLabel(devSection.heading).title}
-                </h2>
-                <p className="text-xs text-slate-500">
-                  {splitVerbatimLabel(devSection.heading).detail}
-                </p>
-              </div>
-              <ModeBadge type="ai" />
-            </div>
-
-            <div className="grid gap-3 md:grid-cols-2">
-              {devSection.fields.map((field, idx) => (
-                <NarrativeCard
-                  key={field.key}
-                  field={field}
-                  value={formData[field.key] || ""}
-                  onChange={onChangeField}
-                  textareaClass={isSplitView ? "h-20" : "h-24"}
-                  className={idx === 4 ? "md:col-span-2" : ""}
-                />
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* TAB 4: Behavior & Notes */}
-        {activeTab === "behavior" && (
-          <div className="mx-auto flex h-full max-w-5xl flex-col gap-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-semibold text-slate-800">Behavior &amp; Notes</h2>
-                <p className="text-xs text-slate-500">
-                  All names and explicit dates are masked locally before AI expansion.
-                </p>
-              </div>
-              <ModeBadge type="ai" />
-            </div>
-
-            <div className="grid gap-3.5 md:grid-cols-2">
-              <NarrativeCard
-                field={behaviorsSection.fields[0]}
-                value={formData.behaviors || ""}
-                onChange={onChangeField}
-                textareaClass={isSplitView ? "h-28" : "h-36"}
-                className="md:col-span-2"
-              />
-              <NarrativeCard
-                field={strengthsSection.fields[0]}
-                value={formData.strengths_achievements || ""}
-                onChange={onChangeField}
-                textareaClass={isSplitView ? "h-28" : "h-36"}
-              />
-              <NarrativeCard
-                field={concernsSection.fields[0]}
-                value={formData.concerns || ""}
-                onChange={onChangeField}
-                textareaClass={isSplitView ? "h-28" : "h-36"}
-                extraHint="Leave blank to output NONE"
-              />
-            </div>
-          </div>
-        )}
-
-        {/* TAB 5: School & Community */}
-        {activeTab === "school" && (
-          <div className="mx-auto flex h-full max-w-5xl flex-col gap-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-semibold text-slate-800">
-                  School &amp; Community
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Dates you include are automatically masked as <code>[DATE_n]</code> and restored
-                  after generation.
-                </p>
-              </div>
-              <ModeBadge type="ai" />
-            </div>
-
-            <div className="grid gap-3.5 md:grid-cols-2">
-              <NarrativeCard
-                field={schoolSection.fields[0]}
-                value={formData.school_daycare || ""}
-                onChange={onChangeField}
-                textareaClass={isSplitView ? "h-24" : "h-32"}
-                className="md:col-span-2"
-              />
-              <NarrativeCard
-                field={communitySection.fields[0]}
-                value={formData.community_involvement || ""}
-                onChange={onChangeField}
-                textareaClass={isSplitView ? "h-24" : "h-32"}
-                extraHint={communitySection.helperText}
-              />
-              <NarrativeCard
-                field={indigenousSection.fields[0]}
-                value={formData.indigenous_cultural || ""}
-                onChange={onChangeField}
-                textareaClass={isSplitView ? "h-24" : "h-32"}
-              />
-            </div>
-          </div>
-        )}
-
-        {/* TAB 6: Appointments */}
-        {activeTab === "appointments" && (
-          <div className="mx-auto max-w-5xl space-y-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-semibold text-slate-800">
-                  {apptSection.heading}
-                </h2>
-                <p className="text-xs text-slate-500">
-                  {apptSection.subheading} — {apptSection.subheadingHelper}
-                </p>
-              </div>
-              <ModeBadge type="local" />
-            </div>
-
-            {/* Annual Dates 3-column single row */}
-            <div className="grid gap-3 rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs sm:grid-cols-3">
-              {apptSection.annualFields.map((field) => (
-                <div key={field.key}>
-                  <label
-                    htmlFor={`field-${field.key}`}
-                    className="mb-1 block text-[11px] font-semibold text-slate-700"
-                  >
-                    {field.label}
-                  </label>
-                  <input
-                    id={`field-${field.key}`}
-                    type="text"
-                    value={formData[field.key] || ""}
-                    onChange={(e) => onChangeField(field.key, e.target.value)}
-                    placeholder={field.placeholder}
-                    className={inputClass}
-                  />
-                </div>
-              ))}
-            </div>
-
-            {/* Tabbed Appointment Slot Pills */}
-            <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs">
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {formData.appointments.map((_, idx) => (
+              {/* Tabbed Appointment Slot Pills */}
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-3.5 shadow-[var(--shadow-card)]">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {formData.appointments.map((_, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => setActiveApptIdx(idx)}
+                        className={slotPillClass(idx === activeApptIdx)}
+                      >
+                        Slot {idx + 1}
+                      </button>
+                    ))}
                     <button
-                      key={idx}
                       type="button"
-                      onClick={() => setActiveApptIdx(idx)}
-                      className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 ${
-                        idx === activeApptIdx
-                          ? "bg-teal-700 text-white shadow-xs"
-                          : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                      onClick={handleAddAppointment}
+                      className={addDashedBtnClass}
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Add Appointment
+                    </button>
+                  </div>
+
+                  <span className="text-[11px] italic text-[var(--text-muted)]">
+                    {apptSection.slotHint}
+                  </span>
+                </div>
+
+                {formData.appointments.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-[var(--border-subtle)] bg-[var(--bg-inset)] px-4 py-8 text-center">
+                    <p className="text-xs text-[var(--text-muted)]">
+                      No appointments added. All 5 standard slots will remain blank in the .docx.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={handleAddAppointment}
+                      className="fr-btn-press mt-3 inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[var(--accent-hover)]"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Add Slot 1
+                    </button>
+                  </div>
+                ) : (
+                  <div
+                    key={`appt-slot-${activeApptIdx}`}
+                    className="animate-fade-slide-up space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2">
+                      <span className="text-xs font-semibold text-[var(--text-primary)]">
+                        Appointment Slot #{activeApptIdx + 1}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveAppointment(activeApptIdx)}
+                        className="fr-btn-press inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-[var(--text-muted)] hover:bg-[var(--semantic-rose-bg)] hover:text-[var(--semantic-rose)]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Remove Slot
+                      </button>
+                    </div>
+
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      {apptSection.slotFields.map((sf) => (
+                        <div key={sf.key} className={sf.span === 2 ? "sm:col-span-2" : ""}>
+                          <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+                            {sf.label}
+                          </label>
+                          {sf.type === "textarea" ? (
+                            <AutoGrowTextarea
+                              value={formData.appointments[activeApptIdx]?.[sf.key] || ""}
+                              onChange={(e) =>
+                                handleAppointmentField(activeApptIdx, sf.key, e.target.value)
+                              }
+                              placeholder={sf.placeholder}
+                              emptyMinHeight={56}
+                              minHeight={72}
+                              maxHeight={240}
+                              className="fr-input slim-scroll text-sm leading-relaxed"
+                            />
+                          ) : (
+                            <input
+                              type="text"
+                              value={formData.appointments[activeApptIdx]?.[sf.key] || ""}
+                              onChange={(e) =>
+                                handleAppointmentField(activeApptIdx, sf.key, e.target.value)
+                              }
+                              placeholder={sf.placeholder}
+                              className="fr-input text-[13px]"
+                            />
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 7: Visits & Respite */}
+          {activeTab === "visits" && (
+            <div className="mx-auto max-w-6xl space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                    Visits &amp; Respite
+                  </h2>
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    All family visit and respite provider details stay local only.
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <ModeBadge type="local" />
+                  {renderClearSectionBtn("visits")}
+                </div>
+              </div>
+
+              {/* Sub-tab toggle when in Split View so neither column gets squished */}
+              {isSplitView ? (
+                <>
+                  <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setVisitsSubTab("family")}
+                      className={`fr-btn-press rounded-md px-3 py-1.5 text-xs font-medium tabular-nums ${
+                        visitsSubTab === "family"
+                          ? "bg-[var(--accent)] text-white"
+                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                       }`}
                     >
-                      Slot {idx + 1}
+                      Family visits ({visitEntries.length})
                     </button>
-                  ))}
-                  <button
-                    type="button"
-                    onClick={handleAddAppointment}
-                    className="inline-flex items-center gap-1 rounded-lg border border-dashed border-teal-300 bg-teal-50/70 px-2.5 py-1 text-xs font-semibold text-teal-800 transition hover:bg-teal-100"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    Add Appointment
-                  </button>
-                </div>
-
-                <span className="text-[11px] italic text-slate-400">
-                  {apptSection.slotHint}
-                </span>
-              </div>
-
-              {formData.appointments.length === 0 ? (
-                <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50/50 px-4 py-8 text-center">
-                  <p className="text-xs text-slate-500">
-                    No appointments added. All 5 standard slots will remain blank in the .docx.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={handleAddAppointment}
-                    className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-teal-800"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    Add Slot 1
-                  </button>
-                </div>
-              ) : (
-                <div className="space-y-2.5">
-                  <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                    <span className="text-xs font-semibold text-slate-700">
-                      Appointment Slot #{activeApptIdx + 1}
-                    </span>
                     <button
                       type="button"
-                      onClick={() => handleRemoveAppointment(activeApptIdx)}
-                      className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
+                      onClick={() => setVisitsSubTab("respite")}
+                      className={`fr-btn-press rounded-md px-3 py-1.5 text-xs font-medium tabular-nums ${
+                        visitsSubTab === "respite"
+                          ? "bg-[var(--accent)] text-white"
+                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      }`}
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      Remove Slot
+                      Respite/Relief ({respiteEntries.length})
                     </button>
                   </div>
-
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    {apptSection.slotFields.map((sf) => (
-                      <div key={sf.key} className={sf.span === 2 ? "sm:col-span-2" : ""}>
-                        <label className="mb-1 block text-[11px] font-semibold text-slate-700">
-                          {sf.label}
-                        </label>
-                        {sf.type === "textarea" ? (
-                          <textarea
-                            rows={2}
-                            value={formData.appointments[activeApptIdx]?.[sf.key] || ""}
-                            onChange={(e) =>
-                              handleAppointmentField(activeApptIdx, sf.key, e.target.value)
-                            }
-                            placeholder={sf.placeholder}
-                            className={`${inputClass} resize-none`}
-                          />
-                        ) : (
-                          <input
-                            type="text"
-                            value={formData.appointments[activeApptIdx]?.[sf.key] || ""}
-                            onChange={(e) =>
-                              handleAppointmentField(activeApptIdx, sf.key, e.target.value)
-                            }
-                            placeholder={sf.placeholder}
-                            className={inputClass}
-                          />
-                        )}
-                      </div>
-                    ))}
+                  <div key={visitsSubTab} className="animate-fade-slide-up">
+                    {visitsSubTab === "family"
+                      ? renderFamilyVisitsPanel()
+                      : renderRespitePanel()}
                   </div>
+                </>
+              ) : (
+                <div className="grid gap-4 @3xl:grid-cols-2">
+                  {renderFamilyVisitsPanel()}
+                  {renderRespitePanel()}
                 </div>
               )}
             </div>
-          </div>
-        )}
+          )}
 
-        {/* TAB 7: Visits & Respite */}
-        {activeTab === "visits" && (
-          <div className="mx-auto max-w-6xl space-y-3">
-            {/* Sub-tab toggle when in Split View so neither column gets squished */}
-            {isSplitView ? (
-              <>
-                <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 shadow-xs">
-                  <button
-                    type="button"
-                    onClick={() => setVisitsSubTab("family")}
-                    className={`rounded-md px-3 py-1.5 text-xs font-semibold transition ${
-                      visitsSubTab === "family"
-                        ? "bg-teal-700 text-white"
-                        : "text-slate-600 hover:bg-slate-50"
-                    }`}
-                  >
-                    Family visits ({visitEntries.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setVisitsSubTab("respite")}
-                    className={`rounded-md px-3 py-1.5 text-xs font-semibold transition ${
-                      visitsSubTab === "respite"
-                        ? "bg-teal-700 text-white"
-                        : "text-slate-600 hover:bg-slate-50"
-                    }`}
-                  >
-                    Respite/Relief ({respiteEntries.length})
-                  </button>
+          {/* TAB 8: Footer & Review */}
+          {activeTab === "footer" && (
+            <div className="mx-auto max-w-4xl space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                    Footer &amp; Review
+                  </h2>
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    Verify all sections before generating your report or downloading the .docx.
+                  </p>
                 </div>
-                {visitsSubTab === "family"
-                  ? renderFamilyVisitsPanel()
-                  : renderRespitePanel()}
-              </>
-            ) : (
-              <div className="grid gap-4 lg:grid-cols-2">
-                {renderFamilyVisitsPanel()}
-                {renderRespitePanel()}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* TAB 8: Footer & Review */}
-        {activeTab === "footer" && (
-          <div className="mx-auto max-w-4xl space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-semibold text-slate-800">
-                  Footer &amp; Review
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Verify all sections before generating your report or downloading the .docx.
-                </p>
-              </div>
-              <ModeBadge type="local" />
-            </div>
-
-            <div className="grid gap-3.5 rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:grid-cols-2">
-              {footerSection.fields.map((field) => (
-                <div key={field.key}>
-                  <label
-                    htmlFor={`field-${field.key}`}
-                    className="mb-1 block text-xs font-semibold text-slate-700"
-                  >
-                    {field.label}
-                  </label>
-                  <input
-                    id={`field-${field.key}`}
-                    type="text"
-                    value={formData[field.key] || ""}
-                    onChange={(e) => onChangeField(field.key, e.target.value)}
-                    placeholder={field.placeholder}
-                    className={inputClass}
-                  />
+                <div className="flex shrink-0 items-center gap-2">
+                  <ModeBadge type="local" />
+                  {renderClearSectionBtn("footer")}
                 </div>
-              ))}
-              <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600 sm:col-span-2">
-                <Lock className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                <span>{footerSection.signatureNote}</span>
               </div>
-            </div>
 
-            {/* Ready-to-Generate Summary Grid */}
-            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-              <h3 className="mb-3 text-xs font-semibold uppercase tracking-wide text-slate-500">
-                Ready-to-Generate Summary
-              </h3>
-              <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-                {FORM_TABS.slice(0, 7).map((tab, idx) => {
-                  const status = getTabStatus(tab.id, formData, validationErrors);
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => onChangeTab(tab.id)}
-                      className={`flex items-start justify-between gap-2 rounded-xl border p-3 text-left transition hover:border-teal-300 hover:bg-teal-50/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 ${
-                        status.hasError
-                          ? "border-rose-200 bg-rose-50/60"
-                          : status.complete
-                            ? "border-emerald-200/80 bg-emerald-50/40"
-                            : "border-slate-200 bg-slate-50/60"
-                      }`}
+              <div className="grid gap-3.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 shadow-[var(--shadow-card)] sm:grid-cols-2">
+                {footerSection.fields.map((field) => (
+                  <div key={field.key}>
+                    <label
+                      htmlFor={`field-${field.key}`}
+                      className="mb-1 block text-xs font-medium text-[var(--text-secondary)]"
                     >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          {status.complete ? (
-                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                          ) : (
-                            <Circle className="h-3.5 w-3.5 shrink-0 text-slate-300" />
-                          )}
-                          <span className="truncate text-xs font-semibold text-slate-800">
-                            {idx + 1}. {tab.label}
-                          </span>
-                        </div>
-                        <div className="mt-1.5 flex items-center gap-1.5">
-                          <span
-                            className={`inline-flex items-center gap-1 text-[10px] font-medium ${
-                              tab.mode === "local" ? "text-emerald-700" : "text-teal-700"
-                            }`}
-                          >
-                            {tab.mode === "local" ? (
-                              <>
-                                <Lock className="h-2.5 w-2.5" /> Local only
-                              </>
+                      {field.label}
+                    </label>
+                    <input
+                      id={`field-${field.key}`}
+                      type="text"
+                      value={formData[field.key] || ""}
+                      onChange={(e) => onChangeField(field.key, e.target.value)}
+                      placeholder={field.placeholder}
+                      className="fr-input text-[13px]"
+                    />
+                  </div>
+                ))}
+                <div className="flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-3 py-2 text-xs text-[var(--text-secondary)] sm:col-span-2">
+                  <Lock className="h-3.5 w-3.5 shrink-0 text-[var(--semantic-emerald)]" />
+                  <span>{footerSection.signatureNote}</span>
+                </div>
+              </div>
+
+              {/* Ready-to-Generate Summary Grid */}
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 shadow-[var(--shadow-card)]">
+                <h3 className="mb-3 text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                  Ready-to-Generate Summary
+                </h3>
+                <div className="grid gap-2.5 @lg:grid-cols-2 @3xl:grid-cols-3">
+                  {FORM_TABS.slice(0, 7).map((tab, idx) => {
+                    const status = getTabStatus(tab.id, formData, validationErrors);
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => onChangeTab(tab.id)}
+                        className={`fr-btn-press flex items-start justify-between gap-2 rounded-xl border p-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] ${
+                          status.hasError
+                            ? "border-[var(--semantic-rose-border)] bg-[var(--semantic-rose-bg)]"
+                            : "border-[var(--border-subtle)] bg-[var(--bg-inset)] hover:border-[var(--border-hover)] hover:bg-[var(--bg-hover)]"
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            {status.complete ? (
+                              <Check
+                                className="animate-pop-in h-3.5 w-3.5 shrink-0 text-[var(--semantic-emerald)]"
+                                strokeWidth={2.5}
+                              />
                             ) : (
-                              <>
-                                <Sparkles className="h-2.5 w-2.5" /> AI-expanded
-                              </>
+                              <Circle className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
                             )}
-                          </span>
+                            <span className="truncate text-xs font-medium text-[var(--text-primary)]">
+                              {idx + 1}. {tab.label}
+                            </span>
+                          </div>
+                          <div className="mt-1.5 flex items-center gap-1.5">
+                            <span className="inline-flex items-center gap-1 text-[10px] text-[var(--text-muted)]">
+                              {tab.mode === "local" ? (
+                                <>
+                                  <Lock className="h-2.5 w-2.5 text-[var(--semantic-emerald)]" />{" "}
+                                  Local only
+                                </>
+                              ) : (
+                                <>
+                                  <PenLine className="h-2.5 w-2.5 text-[var(--accent-text)]" />{" "}
+                                  AI-expanded
+                                </>
+                              )}
+                            </span>
+                          </div>
                         </div>
-                      </div>
-                      <span className="shrink-0 rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold tabular-nums text-slate-700 ring-1 ring-slate-200/80">
-                        {status.label}
-                      </span>
-                    </button>
-                  );
-                })}
+                        <span
+                          className={`shrink-0 text-[11px] font-medium tabular-nums ${
+                            status.hasError
+                              ? "text-[var(--semantic-rose)]"
+                              : status.complete
+                                ? "text-[var(--semantic-emerald)]"
+                                : "text-[var(--text-muted)]"
+                          }`}
+                        >
+                          {status.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       {/* Pinned Bottom Step Navigation Bar */}
-      <div className="flex shrink-0 items-center justify-between gap-3 border-t border-slate-200 bg-white px-4 py-2.5">
+      <div className="flex shrink-0 items-center justify-between gap-3 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2.5">
         <button
           type="button"
           onClick={() => !isFirstTab && onChangeTab(FORM_TABS[currentTabIndex - 1].id)}
           disabled={isFirstTab}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 disabled:cursor-not-allowed disabled:opacity-40"
+          className="btn-dir-prev fr-btn-press inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-secondary-btn)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-40"
         >
-          <ArrowLeft className="h-3.5 w-3.5" />
+          <ArrowLeft className="icon-arrow-left h-3.5 w-3.5" />
           Previous
         </button>
 
-        <div className="hidden items-center gap-2 text-xs text-slate-500 sm:flex">
-          <span className="font-semibold text-slate-700">
+        <div className="hidden items-center gap-2 text-xs text-[var(--text-muted)] sm:flex">
+          <span className="font-medium tabular-nums text-[var(--text-secondary)]">
             Step {currentTabIndex + 1} of {FORM_TABS.length}
           </span>
-          <span className="text-slate-300">•</span>
-          <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700">
-            <Lock className="h-3 w-3" />
+          <span className="text-[var(--border-hover)]">•</span>
+          <span className="inline-flex items-center gap-1 text-[11px]">
+            <Lock className="h-3 w-3 text-[var(--semantic-emerald)]" />
             Names &amp; structured details stay local
           </span>
         </div>
@@ -1042,10 +1429,10 @@ export default function ReportForm({
           type="button"
           onClick={() => !isLastTab && onChangeTab(FORM_TABS[currentTabIndex + 1].id)}
           disabled={isLastTab}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40 disabled:cursor-not-allowed disabled:opacity-40"
+          className="btn-dir-next fr-btn-press inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-secondary-btn)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-40"
         >
           Next
-          <ArrowRight className="h-3.5 w-3.5" />
+          <ArrowRight className="icon-arrow-right h-3.5 w-3.5" />
         </button>
       </div>
     </form>
