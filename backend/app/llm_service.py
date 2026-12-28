@@ -11,6 +11,7 @@ import os
 import random
 import re
 import time
+import uuid
 
 from dotenv import load_dotenv
 from google import genai
@@ -27,10 +28,11 @@ logger = logging.getLogger("fosterreport")
 class LLMServiceError(Exception):
     """Structured error raised when report generation fails."""
 
-    def __init__(self, message: str, status_code: int = 500) -> None:
+    def __init__(self, message: str, status_code: int = 500, total_calls: int = 0) -> None:
         super().__init__(message)
         self.message = message
         self.status_code = status_code
+        self.total_calls = total_calls
 
 
 def extract_month_upper(month_year: str) -> str:
@@ -67,8 +69,10 @@ def _normalize_optional(raw_input: str, generated: str) -> str:
 
 TRANSIENT_STATUS_CODES = {429, 500, 503, 504}
 REQUEST_TIMEOUT_MS_DEFAULT = 60_000  # 60 seconds per HTTP call for low/medium
-REQUEST_TIMEOUT_MS_HIGH = 90_000  # 90 seconds per HTTP call for high thinking
-TOTAL_WALL_CLOCK_BUDGET_S = 110.0  # Safety cap across all retries & fallback models
+REQUEST_TIMEOUT_MS_HIGH = 110_000  # 110 seconds per HTTP call for high thinking
+TOTAL_WALL_CLOCK_BUDGET_DEFAULT_S = 120.0  # Safety cap for low/medium across retries & fallback
+TOTAL_WALL_CLOCK_BUDGET_HIGH_S = 165.0  # Safety cap for high thinking across retries & fallback
+TOTAL_WALL_CLOCK_BUDGET_S = TOTAL_WALL_CLOCK_BUDGET_DEFAULT_S
 RETRY_BACKOFF_SECONDS = (0.75, 1.5)
 
 VALID_THINKING_LEVELS: tuple[ThinkingLevelOption, ...] = ("low", "medium", "high")
@@ -173,14 +177,37 @@ def _build_attempt_list(
     return ordered, effective_choice
 
 
-def generate_monthly_narratives(payload: GenerateRequest) -> GenerateResponse:
+def generate_monthly_narratives(
+    payload: GenerateRequest,
+    *,
+    return_call_count: bool = False,
+) -> GenerateResponse | tuple[GenerateResponse, int]:
     """Call Gemini via google-genai with strictly anonymized, style-varied notes."""
+    req_id = uuid.uuid4().hex[:8]
+    call_count = 0
+    summary_logged = False
+
+    def _log_summary(outcome: str, model_used: str = "none") -> None:
+        nonlocal summary_logged
+        if summary_logged:
+            return
+        summary_logged = True
+        logger.info(
+            "[GEMINI_SUMMARY] req_id=%s total_calls=%d outcome=%s model_used=%s",
+            req_id,
+            call_count,
+            outcome,
+            model_used,
+        )
+
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
 
     if not api_key or api_key == "your_key_here":
+        _log_summary("error", "none")
         raise LLMServiceError(
             "GEMINI_API_KEY is not configured. Copy backend/.env.example to backend/.env and add your Gemini API key.",
             status_code=503,
+            total_calls=0,
         )
 
     model_config = get_configured_models()
@@ -193,8 +220,14 @@ def generate_monthly_narratives(payload: GenerateRequest) -> GenerateResponse:
 
     thinking_level = resolve_thinking_level(payload.thinking_level)
     thinking_enum = THINKING_LEVEL_ENUM_MAP[thinking_level]
+    output_length = payload.default_length or "auto"
     request_timeout_ms = (
         REQUEST_TIMEOUT_MS_HIGH if thinking_level == "high" else REQUEST_TIMEOUT_MS_DEFAULT
+    )
+    wall_clock_budget_s = (
+        TOTAL_WALL_CLOCK_BUDGET_HIGH_S
+        if thinking_level == "high"
+        else TOTAL_WALL_CLOCK_BUDGET_DEFAULT_S
     )
 
     client = genai.Client(
@@ -206,6 +239,55 @@ def generate_monthly_narratives(payload: GenerateRequest) -> GenerateResponse:
     )
     user_prompt, selected_style, capped_fields = build_user_prompt(payload)
     overall_start = time.monotonic()
+
+    def _log_attempt(
+        level: int,
+        message: str,
+        *,
+        role: str,
+        model_id: str,
+        attempt_thinking_level: str,
+        attempt_num: int,
+        batched: bool = False,
+        status_code: int | str | None,
+        elapsed_ms: int,
+    ) -> None:
+        logger.log(
+            level,
+            "%s (role=%s, model_id=%s, thinking_level=%s, output_length=%s, attempt=%d, batched=%s, status_code=%s, elapsed_ms=%d).",
+            message,
+            role,
+            model_id,
+            attempt_thinking_level,
+            output_length,
+            attempt_num,
+            batched,
+            status_code,
+            elapsed_ms,
+        )
+
+    def _log_gemini_call(
+        *,
+        call_n: int,
+        reason: str,
+        role: str,
+        model_id: str,
+        attempt_thinking_level: str,
+        status: int | str | None,
+        elapsed_ms: int,
+    ) -> None:
+        logger.info(
+            "[GEMINI_CALL] req_id=%s call_n=%d reason=%s role=%s model=%s thinking=%s length=%s status=%s elapsed_ms=%d",
+            req_id,
+            call_n,
+            reason,
+            role,
+            model_id,
+            attempt_thinking_level,
+            output_length,
+            status,
+            elapsed_ms,
+        )
 
     def _call_model(target_model_id: str, attempt_thinking_enum: types.ThinkingLevel):
         # Shared compatibility for gemini-helium & gemini-3.5-flash-lite:
@@ -239,27 +321,53 @@ def generate_monthly_narratives(payload: GenerateRequest) -> GenerateResponse:
             attempt_thinking_level = "medium"
         attempt_thinking_enum = THINKING_LEVEL_ENUM_MAP[attempt_thinking_level]
         succeeded = False
+        has_next_model = model_idx < len(attempt_models) - 1
 
         for attempt in range(max_attempts_per_model):
             elapsed_total_s = time.monotonic() - overall_start
             if model_idx > 0 or attempt > 0:
-                if elapsed_total_s >= TOTAL_WALL_CLOCK_BUDGET_S:
+                if elapsed_total_s >= wall_clock_budget_s:
                     logger.warning(
-                        "Wall-clock budget exceeded (elapsed_ms=%d); stopping retries.",
+                        "Wall-clock budget exceeded (role=%s, model_id=%s, thinking_level=%s, output_length=%s, elapsed_ms=%d, budget_ms=%d); stopping retries.",
+                        target_role,
+                        target_id,
+                        attempt_thinking_level,
+                        output_length,
                         int(elapsed_total_s * 1000),
+                        int(wall_clock_budget_s * 1000),
                     )
                     break
 
+            call_reason = (
+                "fallback_switch"
+                if model_idx > 0 and attempt == 0
+                else ("retry" if attempt > 0 else "initial")
+            )
+            call_count += 1
+            current_call_n = call_count
             attempt_start = time.monotonic()
             try:
                 response = _call_model(target_id, attempt_thinking_enum)
                 elapsed_ms = int((time.monotonic() - attempt_start) * 1000)
-                logger.info(
-                    "Gemini call succeeded (role=%s, thinking_level=%s, attempt=%d, status_code=200, elapsed_ms=%d).",
-                    target_role,
-                    attempt_thinking_level,
-                    attempt + 1,
-                    elapsed_ms,
+                _log_gemini_call(
+                    call_n=current_call_n,
+                    reason=call_reason,
+                    role=target_role,
+                    model_id=target_id,
+                    attempt_thinking_level=attempt_thinking_level,
+                    status=200,
+                    elapsed_ms=elapsed_ms,
+                )
+                _log_attempt(
+                    logging.INFO,
+                    "Gemini call succeeded",
+                    role=target_role,
+                    model_id=target_id,
+                    attempt_thinking_level=attempt_thinking_level,
+                    attempt_num=attempt + 1,
+                    batched=False,
+                    status_code=200,
+                    elapsed_ms=elapsed_ms,
                 )
                 used_model_entry = entry
                 used_thinking_level = attempt_thinking_level
@@ -268,47 +376,83 @@ def generate_monthly_narratives(payload: GenerateRequest) -> GenerateResponse:
             except errors.APIError as exc:
                 elapsed_ms = int((time.monotonic() - attempt_start) * 1000)
                 code = getattr(exc, "code", None)
+                is_transient, detected_code = _is_transient_api_error(exc)
+                _log_gemini_call(
+                    call_n=current_call_n,
+                    reason=call_reason,
+                    role=target_role,
+                    model_id=target_id,
+                    attempt_thinking_level=attempt_thinking_level,
+                    status=detected_code if detected_code is not None else code,
+                    elapsed_ms=elapsed_ms,
+                )
 
                 # Clear error if fallback model ID isn't found during auto-switch
                 if code == 404 and target_role == "fallback":
+                    _log_summary("error", target_id)
                     raise LLMServiceError(
                         "Fallback model was not found (404). Please double-check GEMINI_FALLBACK_MODEL in backend/.env.",
                         status_code=404,
+                        total_calls=call_count,
                     ) from exc
 
-                is_transient, detected_code = _is_transient_api_error(exc)
                 last_exc = exc
 
                 # Permanent client errors: fail immediately without retrying or switching
                 if not is_transient:
+                    _log_summary("error", target_id)
                     if code in (401, 403):
                         raise LLMServiceError(
                             "Gemini API key was rejected. Please verify GEMINI_API_KEY in backend/.env.",
                             status_code=401,
+                            total_calls=call_count,
                         ) from exc
                     raise LLMServiceError(
                         f"Gemini API error ({code or 'unknown'}): {exc.message or str(exc)}",
                         status_code=502,
+                        total_calls=call_count,
                     ) from exc
 
-                logger.warning(
-                    "Transient Gemini error (role=%s, thinking_level=%s, attempt=%d, status_code=%s, elapsed_ms=%d).",
-                    target_role,
-                    attempt_thinking_level,
-                    attempt + 1,
-                    detected_code,
-                    elapsed_ms,
+                _log_attempt(
+                    logging.WARNING,
+                    "Transient Gemini error",
+                    role=target_role,
+                    model_id=target_id,
+                    attempt_thinking_level=attempt_thinking_level,
+                    attempt_num=attempt + 1,
+                    batched=False,
+                    status_code=detected_code,
+                    elapsed_ms=elapsed_ms,
                 )
 
+                # If high thinking timed out and a fallback model is available, switch immediately
+                if (
+                    attempt_thinking_level == "high"
+                    and _is_timeout_exception(exc)
+                    and has_next_model
+                ):
+                    next_entry = attempt_models[model_idx + 1]
+                    logger.warning(
+                        "High-thinking timeout; switching immediately to backup model (from_role=%s, from_model=%s, to_role=%s, to_model=%s, thinking_level=%s, output_length=%s, status_code=%s).",
+                        target_role,
+                        target_id,
+                        next_entry["role"],
+                        next_entry["id"],
+                        attempt_thinking_level,
+                        output_length,
+                        detected_code,
+                    )
+                    break
+
                 if attempt < max_attempts_per_model - 1:
-                    remaining_s = TOTAL_WALL_CLOCK_BUDGET_S - (time.monotonic() - overall_start)
+                    remaining_s = wall_clock_budget_s - (time.monotonic() - overall_start)
                     base_delay = RETRY_BACKOFF_SECONDS[min(attempt, len(RETRY_BACKOFF_SECONDS) - 1)]
                     delay = base_delay + random.uniform(0.0, 0.25)
                     if remaining_s > delay + 1.0:
                         time.sleep(delay)
-                    elif model_idx < len(attempt_models) - 1:
+                    elif has_next_model:
                         break
-                elif model_idx < len(attempt_models) - 1:
+                elif has_next_model:
                     next_entry = attempt_models[model_idx + 1]
                     next_role = next_entry["role"]
                     next_thinking = (
@@ -318,10 +462,11 @@ def generate_monthly_narratives(payload: GenerateRequest) -> GenerateResponse:
                         else thinking_level
                     )
                     logger.warning(
-                        "Switching to backup model (from_role=%s, to_role=%s, thinking_level=%s, status_code=%s).",
+                        "Switching to backup model (from_role=%s, to_role=%s, thinking_level=%s, output_length=%s, status_code=%s).",
                         target_role,
                         next_role,
                         next_thinking,
+                        output_length,
                         detected_code,
                     )
             except LLMServiceError:
@@ -330,23 +475,75 @@ def generate_monthly_narratives(payload: GenerateRequest) -> GenerateResponse:
                 elapsed_ms = int((time.monotonic() - attempt_start) * 1000)
                 if _is_timeout_exception(exc):
                     last_exc = exc
-                    logger.warning(
-                        "Gemini request timeout (role=%s, thinking_level=%s, attempt=%d, status_code=504, elapsed_ms=%d).",
-                        target_role,
-                        attempt_thinking_level,
-                        attempt + 1,
-                        elapsed_ms,
+                    _log_gemini_call(
+                        call_n=current_call_n,
+                        reason=call_reason,
+                        role=target_role,
+                        model_id=target_id,
+                        attempt_thinking_level=attempt_thinking_level,
+                        status=504,
+                        elapsed_ms=elapsed_ms,
                     )
+                    _log_attempt(
+                        logging.WARNING,
+                        "Gemini request timeout",
+                        role=target_role,
+                        model_id=target_id,
+                        attempt_thinking_level=attempt_thinking_level,
+                        attempt_num=attempt + 1,
+                        batched=False,
+                        status_code=504,
+                        elapsed_ms=elapsed_ms,
+                    )
+                    # If high thinking timed out and a fallback model is available, switch immediately
+                    if attempt_thinking_level == "high" and has_next_model:
+                        next_entry = attempt_models[model_idx + 1]
+                        logger.warning(
+                            "High-thinking timeout; switching immediately to backup model (from_role=%s, from_model=%s, to_role=%s, to_model=%s, thinking_level=%s, output_length=%s, status_code=504).",
+                            target_role,
+                            target_id,
+                            next_entry["role"],
+                            next_entry["id"],
+                            attempt_thinking_level,
+                            output_length,
+                        )
+                        break
                     if attempt < max_attempts_per_model - 1:
-                        remaining_s = TOTAL_WALL_CLOCK_BUDGET_S - (time.monotonic() - overall_start)
+                        remaining_s = wall_clock_budget_s - (time.monotonic() - overall_start)
                         if remaining_s > 2.0:
                             time.sleep(RETRY_BACKOFF_SECONDS[0])
-                        elif model_idx < len(attempt_models) - 1:
+                        elif has_next_model:
                             break
+                    elif has_next_model:
+                        next_entry = attempt_models[model_idx + 1]
+                        next_thinking = (
+                            "medium"
+                            if "gemini-3.5-flash-lite" in next_entry["id"].lower()
+                            and thinking_level == "low"
+                            else thinking_level
+                        )
+                        logger.warning(
+                            "Switching to backup model after timeout (from_role=%s, to_role=%s, thinking_level=%s, output_length=%s, status_code=504).",
+                            target_role,
+                            next_entry["role"],
+                            next_thinking,
+                            output_length,
+                        )
                     continue
+                _log_gemini_call(
+                    call_n=current_call_n,
+                    reason=call_reason,
+                    role=target_role,
+                    model_id=target_id,
+                    attempt_thinking_level=attempt_thinking_level,
+                    status=500,
+                    elapsed_ms=elapsed_ms,
+                )
+                _log_summary("error", target_id)
                 raise LLMServiceError(
                     f"Unexpected error while generating report: {exc}",
                     status_code=500,
+                    total_calls=call_count,
                 ) from exc
 
         if succeeded:
@@ -354,46 +551,60 @@ def generate_monthly_narratives(payload: GenerateRequest) -> GenerateResponse:
 
     if response is None:
         if last_exc is not None and _is_timeout_exception(last_exc):
+            _log_summary("timeout", "none")
             raise LLMServiceError(
                 "Gemini request timed out (504). Please try again or switch models.",
                 status_code=504,
+                total_calls=call_count,
             ) from last_exc
         code = getattr(last_exc, "code", None) if last_exc is not None else None
         msg_low = (getattr(last_exc, "message", None) or str(last_exc or "")).lower()
         if code == 503 or "unavailable" in msg_low or "high demand" in msg_low:
+            _log_summary("error", "none")
             raise LLMServiceError(
                 "Gemini is experiencing temporary high demand (503). Please try again in a moment.",
                 status_code=503,
+                total_calls=call_count,
             ) from last_exc
         if code == 429:
+            _log_summary("error", "none")
             raise LLMServiceError(
                 "Gemini API rate limit reached (429). Please wait a moment and try again.",
                 status_code=429,
+                total_calls=call_count,
             ) from last_exc
         if code == 504:
+            _log_summary("timeout", "none")
             raise LLMServiceError(
                 "Gemini timed out temporarily (504). Please try again or switch models.",
                 status_code=504,
+                total_calls=call_count,
             ) from last_exc
+        _log_summary("error", "none")
         raise LLMServiceError(
             f"Gemini API error ({code or 'unknown'}): {getattr(last_exc, 'message', None) or str(last_exc or 'Request failed')}",
             status_code=502,
+            total_calls=call_count,
         ) from last_exc
 
     parsed = getattr(response, "parsed", None)
     if parsed is None:
         raw_text = (getattr(response, "text", None) or "").strip()
         if not raw_text:
+            _log_summary("error", used_model_entry["id"])
             raise LLMServiceError(
                 "Gemini returned an empty response. Please try again.",
                 status_code=502,
+                total_calls=call_count,
             )
         try:
             narratives = NarrativeSectionsOutput.model_validate_json(raw_text)
         except Exception as exc:
+            _log_summary("error", used_model_entry["id"])
             raise LLMServiceError(
                 "Could not parse structured JSON output from Gemini.",
                 status_code=502,
+                total_calls=call_count,
             ) from exc
     elif isinstance(parsed, NarrativeSectionsOutput):
         narratives = parsed
@@ -402,8 +613,9 @@ def generate_monthly_narratives(payload: GenerateRequest) -> GenerateResponse:
 
     used_role = used_model_entry["role"]
     used_fallback_switch = used_role != effective_choice
+    _log_summary("ok", used_model_entry["id"])
 
-    return GenerateResponse(
+    result = GenerateResponse(
         hygiene=_normalize_optional(payload.hygiene, narratives.hygiene),
         toileting=_normalize_optional(payload.toileting, narratives.toileting),
         eating_nutrition=_normalize_optional(payload.eating_nutrition, narratives.eating_nutrition),
@@ -433,3 +645,6 @@ def generate_monthly_narratives(payload: GenerateRequest) -> GenerateResponse:
         used_fallback_switch=used_fallback_switch,
         thinking_level_used=used_thinking_level,
     )
+    if return_call_count:
+        return result, call_count
+    return result

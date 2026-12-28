@@ -333,7 +333,7 @@ def resolve_target_length(
             )
         if requested == "medium":
             return (
-                "[LENGTH_TARGET: MEDIUM — 1 cohesive paragraph, 4–6 sentences (~75–120 words). "
+                "[LENGTH_TARGET: MEDIUM — 1 cohesive paragraph, 5–7 sentences (~95–150 words). "
                 "Keep it grounded in the stated facts without inventing details]",
                 False,
             )
@@ -353,7 +353,7 @@ def resolve_target_length(
         )
     if requested == "medium":
         return (
-            "[LENGTH_TARGET: MEDIUM — 1 cohesive paragraph, 4–6 sentences (~75–120 words). "
+            "[LENGTH_TARGET: MEDIUM — 1 cohesive paragraph, 5–7 sentences (~100–155 words). "
             "Balanced detail with smooth transitions strictly grounded in the input]",
             False,
         )
@@ -361,7 +361,7 @@ def resolve_target_length(
     para_guidance = (
         "2–4 well-developed paragraphs separated by \\n\\n"
         if words >= 250
-        else "2 well-developed paragraphs, 6–10 sentences (~140–220 words), separated by \\n\\n"
+        else "2 well-developed paragraphs, 8–12 sentences (~190–280 words), separated by \\n\\n"
     )
     return (
         f"[LENGTH_TARGET: LONG — {para_guidance}. "

@@ -4,6 +4,7 @@ import {
   ArrowRight,
   BookOpen,
   Check,
+  ChevronDown,
   Circle,
   Cpu,
   Eraser,
@@ -33,7 +34,9 @@ import {
   getLengthRange,
 } from "../data/lengthOptions";
 import { getNarrativeName } from "../utils/privacyMask";
+import { formatWordCount } from "../utils/textFormat";
 import AutoGrowTextarea from "./AutoGrowTextarea";
+import FormattingToolbar, { handleFormattingKeyDown } from "./FormattingToolbar";
 import LengthExamplesModal from "./LengthExamplesModal";
 import SettingsGuideModal from "./SettingsGuideModal";
 
@@ -72,7 +75,6 @@ function hasTabInput(tabId, formData) {
     case "setup":
       return (
         (formData.pronouns && formData.pronouns !== "they/them") ||
-        (formData.defaultLength && formData.defaultLength !== "auto") ||
         [
           formData.child_age_stage,
           formData.preferred_name,
@@ -205,6 +207,63 @@ function ClearSectionControl({
   );
 }
 
+function FocusFormattedInput({
+  id,
+  value,
+  onChangeValue,
+  placeholder,
+  type = "text",
+  className = "fr-input h-9 text-[13px]",
+}) {
+  const inputRef = useRef(null);
+  const [isFocused, setIsFocused] = useState(false);
+
+  return (
+    <div className="space-y-1">
+      {isFocused && (
+        <FormattingToolbar
+          textareaRef={inputRef}
+          value={value}
+          onChangeValue={onChangeValue}
+        />
+      )}
+      {type === "textarea" ? (
+        <AutoGrowTextarea
+          ref={inputRef}
+          id={id}
+          value={value}
+          onChange={(e) => onChangeValue(e.target.value)}
+          onFocus={() => setIsFocused(true)}
+          onBlur={() => setIsFocused(false)}
+          onKeyDown={(e) =>
+            handleFormattingKeyDown(e, inputRef, value, onChangeValue)
+          }
+          placeholder={placeholder}
+          emptyMinHeight={56}
+          minHeight={72}
+          maxHeight={240}
+          className={className}
+        />
+      ) : (
+        <input
+          ref={inputRef}
+          id={id}
+          type="text"
+          value={value}
+          onChange={(e) => onChangeValue(e.target.value)}
+          onFocus={() => setIsFocused(true)}
+          onBlur={() => setIsFocused(false)}
+          onKeyDown={(e) =>
+            handleFormattingKeyDown(e, inputRef, value, onChangeValue)
+          }
+          placeholder={placeholder}
+          className={className}
+        />
+      )}
+    </div>
+  );
+}
+
 function ModeBadge({ type }) {
   if (type === "local") {
     return (
@@ -242,6 +301,9 @@ function NarrativeCard({
   onChangeSectionLength,
   className = "",
 }) {
+  const textareaRef = useRef(null);
+  const [isFocused, setIsFocused] = useState(false);
+
   const { title, detail } = splitVerbatimLabel(field.label);
   const fullDetail = [detail, field.helperText].filter(Boolean).join(" ");
   const isOverridden = Boolean(sectionOverride && sectionOverride !== defaultLength);
@@ -272,6 +334,9 @@ function NarrativeCard({
                 {inlineBadge}
               </span>
             )}
+            <span className="text-[10px] font-medium tabular-nums text-[var(--text-muted)]">
+              {formatWordCount(value)}
+            </span>
             {onChangeSectionLength && (
               <select
                 aria-label={`Output length for ${title}`}
@@ -302,10 +367,27 @@ function NarrativeCard({
           <p className="mt-0.5 text-[11px] italic text-[var(--accent-text)]">{extraHint}</p>
         )}
       </div>
+      {isFocused && (
+        <div className="mb-1.5">
+          <FormattingToolbar
+            textareaRef={textareaRef}
+            value={value}
+            onChangeValue={(nextVal) => onChange(field.key, nextVal)}
+          />
+        </div>
+      )}
       <AutoGrowTextarea
+        ref={textareaRef}
         id={`field-${field.key}`}
         value={value}
         onChange={(e) => onChange(field.key, e.target.value)}
+        onFocus={() => setIsFocused(true)}
+        onBlur={() => setIsFocused(false)}
+        onKeyDown={(e) =>
+          handleFormattingKeyDown(e, textareaRef, value, (nextVal) =>
+            onChange(field.key, nextVal)
+          )
+        }
         placeholder={field.placeholder}
         emptyMinHeight={emptyMinHeight}
         minHeight={minHeight}
@@ -363,6 +445,7 @@ export default function ReportForm({
   const confirmTimerRef = useRef(null);
   const confirmStartedAtRef = useRef(0);
   const confirmRemainingRef = useRef(3500);
+  const formScrollRef = useRef(null);
 
   const defaultLength = formData.defaultLength || "auto";
   const sectionLengths = formData.sectionLengths || {};
@@ -386,11 +469,14 @@ export default function ReportForm({
     }, ms);
   };
 
-  // Auto-cancel inline confirm on tab change
+  // Auto-cancel inline confirm and reset scroll position strictly on activeTab change
   useEffect(() => {
     clearConfirmTimer();
     setConfirmClearTab(null);
     setIsConfirmHovered(false);
+    if (formScrollRef.current) {
+      formScrollRef.current.scrollTop = 0;
+    }
   }, [activeTab]);
 
   // Allow Escape key to cancel inline confirm immediately
@@ -707,27 +793,32 @@ export default function ReportForm({
             <div className="grid gap-2.5 sm:grid-cols-2">
               {visitsSection.cardFields.map((cf) => (
                 <div key={cf.key} className={cf.span === 2 ? "sm:col-span-2" : ""}>
-                  <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
-                    {cf.label}
-                  </label>
+                  <div className="mb-1 flex items-center justify-between gap-2">
+                    <label className="block text-[11px] font-medium text-[var(--text-secondary)]">
+                      {cf.label}
+                    </label>
+                    {cf.type === "textarea" && (
+                      <span className="text-[10px] font-medium tabular-nums text-[var(--text-muted)]">
+                        {formatWordCount(activeVisit[cf.key] || "")}
+                      </span>
+                    )}
+                  </div>
                   {cf.type === "textarea" ? (
-                    <AutoGrowTextarea
+                    <FocusFormattedInput
+                      type="textarea"
                       value={activeVisit[cf.key] || ""}
-                      onChange={(e) =>
-                        handleFamilyVisitField(activeVisitIdx, cf.key, e.target.value)
+                      onChangeValue={(nextVal) =>
+                        handleFamilyVisitField(activeVisitIdx, cf.key, nextVal)
                       }
                       placeholder={cf.placeholder}
-                      emptyMinHeight={56}
-                      minHeight={72}
-                      maxHeight={240}
                       className="fr-input slim-scroll text-sm leading-relaxed"
                     />
                   ) : (
-                    <input
+                    <FocusFormattedInput
                       type="text"
                       value={activeVisit[cf.key] || ""}
-                      onChange={(e) =>
-                        handleFamilyVisitField(activeVisitIdx, cf.key, e.target.value)
+                      onChangeValue={(nextVal) =>
+                        handleFamilyVisitField(activeVisitIdx, cf.key, nextVal)
                       }
                       placeholder={cf.placeholder}
                       className="fr-input text-[13px]"
@@ -816,27 +907,32 @@ export default function ReportForm({
             <div className="grid gap-2.5 sm:grid-cols-2">
               {respiteSection.cardFields.map((cf) => (
                 <div key={cf.key} className={cf.span === 2 ? "sm:col-span-2" : ""}>
-                  <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
-                    {cf.label}
-                  </label>
+                  <div className="mb-1 flex items-center justify-between gap-2">
+                    <label className="block text-[11px] font-medium text-[var(--text-secondary)]">
+                      {cf.label}
+                    </label>
+                    {cf.type === "textarea" && (
+                      <span className="text-[10px] font-medium tabular-nums text-[var(--text-muted)]">
+                        {formatWordCount(activeRespite[cf.key] || "")}
+                      </span>
+                    )}
+                  </div>
                   {cf.type === "textarea" ? (
-                    <AutoGrowTextarea
+                    <FocusFormattedInput
+                      type="textarea"
                       value={activeRespite[cf.key] || ""}
-                      onChange={(e) =>
-                        handleRespiteField(activeRespiteIdx, cf.key, e.target.value)
+                      onChangeValue={(nextVal) =>
+                        handleRespiteField(activeRespiteIdx, cf.key, nextVal)
                       }
                       placeholder={cf.placeholder}
-                      emptyMinHeight={56}
-                      minHeight={72}
-                      maxHeight={240}
                       className="fr-input slim-scroll text-sm leading-relaxed"
                     />
                   ) : (
-                    <input
+                    <FocusFormattedInput
                       type="text"
                       value={activeRespite[cf.key] || ""}
-                      onChange={(e) =>
-                        handleRespiteField(activeRespiteIdx, cf.key, e.target.value)
+                      onChangeValue={(nextVal) =>
+                        handleRespiteField(activeRespiteIdx, cf.key, nextVal)
                       }
                       placeholder={cf.placeholder}
                       className="fr-input text-[13px]"
@@ -860,7 +956,7 @@ export default function ReportForm({
       className="flex min-h-0 flex-1 flex-col bg-[var(--bg-app)]"
     >
       {/* Scrollable-if-needed Canvas with container queries so tight Split View panes stack cleanly */}
-      <div className="slim-scroll @container flex-1 overflow-y-auto p-4 lg:p-5">
+      <div ref={formScrollRef} className="slim-scroll @container flex-1 overflow-y-auto p-4 lg:p-5">
         <div key={activeTab} className="animate-fade-slide-up min-h-full">
           {/* TAB 1: Setup & Header */}
           {activeTab === "setup" && (
@@ -1024,23 +1120,30 @@ export default function ReportForm({
                       </label>
                     </div>
 
-                    <select
-                      id="ai-model-select"
-                      value={modelChoice}
-                      onChange={(e) => onChangeModelChoice?.(e.target.value)}
-                      className="fr-input h-8 w-auto min-w-[175px] cursor-pointer py-1 text-xs"
-                    >
-                      <option value="primary">
-                        Primary ·{" "}
-                        {modelCatalog?.models?.find((m) => m.role === "primary")?.label ||
-                          "Configured primary"}
-                      </option>
-                      <option value="fallback" disabled={!modelCatalog?.has_fallback}>
-                        Fallback ·{" "}
-                        {modelCatalog?.models?.find((m) => m.role === "fallback")?.label ||
-                          "Not configured"}
-                      </option>
-                    </select>
+                    <div className="relative inline-flex items-center">
+                      <select
+                        id="ai-model-select"
+                        value={modelChoice}
+                        onChange={(e) => onChangeModelChoice?.(e.target.value)}
+                        style={{ colorScheme: "inherit" }}
+                        className="fr-input box-border min-h-[40px] w-auto min-w-[220px] cursor-pointer appearance-none py-2.5 pl-3 pr-9 text-sm leading-normal"
+                      >
+                        <option value="primary">
+                          Primary ·{" "}
+                          {modelCatalog?.models?.find((m) => m.role === "primary")?.label ||
+                            "Configured primary"}
+                        </option>
+                        <option value="fallback" disabled={!modelCatalog?.has_fallback}>
+                          Fallback ·{" "}
+                          {modelCatalog?.models?.find((m) => m.role === "fallback")?.label ||
+                            "Not configured"}
+                        </option>
+                      </select>
+                      <ChevronDown
+                        aria-hidden="true"
+                        className="pointer-events-none absolute right-2.5 h-4 w-4 text-[var(--text-muted)]"
+                      />
+                    </div>
 
                     <label
                       title="Automatically tries the other model if 503/429 spikes occur"
@@ -1126,6 +1229,14 @@ export default function ReportForm({
                     </button>
                   </div>
                 </div>
+                {defaultLength === "long" && thinkingLevel === "high" && (
+                  <p
+                    role="status"
+                    className="mt-1.5 text-[11px] font-medium text-[var(--semantic-amber)]"
+                  >
+                    Long + High can be slow or time out on Free Tier.
+                  </p>
+                )}
                 {!modelCatalog?.has_fallback && (
                   <p className="mt-1 text-[10px] text-[var(--text-muted)]">
                     Set GEMINI_FALLBACK_MODEL in backend/.env to enable switching
@@ -1162,11 +1273,10 @@ export default function ReportForm({
                           <span className="text-[var(--semantic-rose)]">*</span>
                         )}
                       </label>
-                      <input
+                      <FocusFormattedInput
                         id={`field-${field.key}`}
-                        type="text"
                         value={formData[field.key] || ""}
-                        onChange={(e) => onChangeField(field.key, e.target.value)}
+                        onChangeValue={(nextVal) => onChangeField(field.key, nextVal)}
                         placeholder={field.placeholder}
                         className={`fr-input h-9 text-[13px] ${
                           validationErrors[field.key] ? "fr-input-error" : ""
@@ -1491,9 +1601,16 @@ export default function ReportForm({
                     <div className="grid gap-3 sm:grid-cols-2">
                       {apptSection.slotFields.map((sf) => (
                         <div key={sf.key} className={sf.span === 2 ? "sm:col-span-2" : ""}>
-                          <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
-                            {sf.label}
-                          </label>
+                          <div className="mb-1 flex items-center justify-between gap-2">
+                            <label className="block text-[11px] font-medium text-[var(--text-secondary)]">
+                              {sf.label}
+                            </label>
+                            {sf.type === "textarea" && (
+                              <span className="text-[10px] font-medium tabular-nums text-[var(--text-muted)]">
+                                {formatWordCount(formData.appointments[activeApptIdx]?.[sf.key] || "")}
+                              </span>
+                            )}
+                          </div>
                           {sf.type === "textarea" ? (
                             <AutoGrowTextarea
                               value={formData.appointments[activeApptIdx]?.[sf.key] || ""}
@@ -1613,11 +1730,10 @@ export default function ReportForm({
                     >
                       {field.label}
                     </label>
-                    <input
+                    <FocusFormattedInput
                       id={`field-${field.key}`}
-                      type="text"
                       value={formData[field.key] || ""}
-                      onChange={(e) => onChangeField(field.key, e.target.value)}
+                      onChangeValue={(nextVal) => onChangeField(field.key, nextVal)}
                       placeholder={field.placeholder}
                       className="fr-input text-[13px]"
                     />

@@ -11,7 +11,7 @@ import os
 import re
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 
@@ -38,6 +38,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Gemini-Calls"],
 )
 
 
@@ -66,13 +67,19 @@ def list_models() -> dict:
 
 
 @app.post("/api/generate", response_model=GenerateResponse)
-def generate_report(payload: GenerateRequest) -> GenerateResponse:
+def generate_report(payload: GenerateRequest, response: Response) -> GenerateResponse:
     """Expand strictly anonymized notes into prose using `[CHILD_NAME]` tokens."""
     logger.info("POST /api/generate accepted zero-PII payload (stage=%s)", payload.child_age_stage)
     try:
-        return generate_monthly_narratives(payload)
+        result, total_calls = generate_monthly_narratives(payload, return_call_count=True)
+        response.headers["X-Gemini-Calls"] = str(total_calls)
+        return result
     except LLMServiceError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail=exc.message,
+            headers={"X-Gemini-Calls": str(exc.total_calls)},
+        ) from exc
 
 
 @app.post("/api/export-docx")

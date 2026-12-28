@@ -222,6 +222,8 @@ export default function App() {
   const abortControllerRef = useRef(null);
   const abortTimeoutRef = useRef(null);
   const abortReasonRef = useRef(null); // "user" | "timeout" | null
+  const requestIdRef = useRef(0);
+  const isGeneratingRef = useRef(false);
   const lastGenOptionsRef = useRef({});
   const [pillStyle, setPillStyle] = useState({ left: 0, width: 0, ready: false });
 
@@ -265,6 +267,8 @@ export default function App() {
 
   const handleCancelGenerate = useCallback(() => {
     if (!abortControllerRef.current) return;
+    requestIdRef.current += 1;
+    isGeneratingRef.current = false;
     abortReasonRef.current = "user";
     abortControllerRef.current.abort();
     clearAbortResources();
@@ -943,6 +947,7 @@ export default function App() {
   };
 
   const handleGenerate = async (options = {}) => {
+    if (isGeneratingRef.current) return;
     lastGenOptionsRef.current = options;
     const excludeStyleId =
       typeof options.excludeStyleId === "string" ? options.excludeStyleId : "";
@@ -961,15 +966,27 @@ export default function App() {
     }
     clearAbortResources();
 
+    const requestId = ++requestIdRef.current;
+    const requestedThinkingLevel =
+      normalizeThinkingLevel(modelPrefs.thinkingLevel) ||
+      normalizeThinkingLevel(modelCatalog.default_thinking_level) ||
+      "low";
+    // Keep frontend deadline comfortably above backend wall-clock cap
+    // (low/medium: 120s backend -> 140s frontend; high: 165s backend -> 185s frontend)
+    const clientTimeoutMs = requestedThinkingLevel === "high" ? 185_000 : 140_000;
+
     const controller = new AbortController();
     abortControllerRef.current = controller;
     abortReasonRef.current = null;
-    abortTimeoutRef.current = window.setTimeout(() => {
+    const localTimeoutId = window.setTimeout(() => {
+      if (requestId !== requestIdRef.current) return;
       abortReasonRef.current = "timeout";
       controller.abort();
-    }, 150_000);
+    }, clientTimeoutMs);
+    abortTimeoutRef.current = localTimeoutId;
 
     const startedAt = Date.now();
+    isGeneratingRef.current = true;
     setIsGenerating(true);
     setGenerationProgress({
       active: true,
@@ -980,6 +997,7 @@ export default function App() {
       completing: false,
     });
     progressIntervalRef.current = window.setInterval(() => {
+      if (requestId !== requestIdRef.current) return;
       const elapsedSec = (Date.now() - startedAt) / 1000;
       const step = computeAsymptoticProgress(elapsedSec);
       setGenerationProgress({
@@ -1017,10 +1035,6 @@ export default function App() {
         options.modelChoiceOverride === "primary" || options.modelChoiceOverride === "fallback"
           ? options.modelChoiceOverride
           : effectiveModelChoice;
-      const requestedThinkingLevel =
-        normalizeThinkingLevel(modelPrefs.thinkingLevel) ||
-        normalizeThinkingLevel(modelCatalog.default_thinking_level) ||
-        "low";
       const zeroPiiPayload = {
         child_age_stage: formData.child_age_stage.trim(),
         pronouns: formData.pronouns || "they/them",
@@ -1044,11 +1058,23 @@ export default function App() {
         body: JSON.stringify(zeroPiiPayload),
         signal: controller.signal,
       });
-      clearAbortResources();
+
+      if (requestId !== requestIdRef.current || controller.signal.aborted) {
+        return;
+      }
 
       const data = await response.json().catch(() => ({}));
+      if (requestId !== requestIdRef.current || controller.signal.aborted) {
+        return;
+      }
       if (!response.ok) {
         throw new Error(data.detail || `Server error (${response.status}).`);
+      }
+
+      // Response arrived cleanly — disarm deadline timer immediately before local completion animation
+      window.clearTimeout(localTimeoutId);
+      if (abortTimeoutRef.current === localTimeoutId) {
+        abortTimeoutRef.current = null;
       }
 
       // Record strictly allowlisted generic stock phrase fingerprint locally
@@ -1133,6 +1159,11 @@ export default function App() {
         }, 420);
       });
 
+      if (requestId !== requestIdRef.current || controller.signal.aborted) {
+        return;
+      }
+
+      setErrorBanner("");
       commitDocDiscrete(
         (prev) => ({
           ...prev,
@@ -1157,9 +1188,11 @@ export default function App() {
       setGenerationProgress(IDLE_PROGRESS);
       setIsGenerating(false);
     } catch (err) {
+      if (requestId !== requestIdRef.current) {
+        return;
+      }
       const reason = abortReasonRef.current;
       abortReasonRef.current = null;
-      clearAbortResources();
       stopProgressTimers();
       setGenerationProgress(IDLE_PROGRESS);
       setIsGenerating(false);
@@ -1169,7 +1202,9 @@ export default function App() {
       }
       if (err?.name === "AbortError" || reason === "timeout") {
         setErrorBanner(
-          "Request timed out — AI servers are taking too long. Try again or switch models."
+          generatedReport
+            ? "Request timed out — AI servers are taking too long. Previous draft still shown. Try again or switch models."
+            : "Request timed out — AI servers are taking too long. Try again or switch models."
         );
       } else {
         setErrorBanner(
@@ -1178,6 +1213,17 @@ export default function App() {
         );
       }
       if (window.innerWidth < 1024) setViewMode("edit");
+    } finally {
+      window.clearTimeout(localTimeoutId);
+      if (requestId === requestIdRef.current) {
+        isGeneratingRef.current = false;
+        if (abortTimeoutRef.current === localTimeoutId) {
+          abortTimeoutRef.current = null;
+        }
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+        }
+      }
     }
   };
 
@@ -1191,6 +1237,50 @@ export default function App() {
       }),
       { label: "Edited preview" }
     );
+  };
+
+  // Two-way sync for Header, Footer, Family Visits, and Respite edited directly in Draft Edit Preview
+  const handleSyncPreviewField = (key, value) => {
+    setDocDebounced(
+      (prev) => ({
+        formData: { ...prev.formData, [key]: value },
+        generatedReport: prev.generatedReport
+          ? { ...prev.generatedReport, [key]: value }
+          : prev.generatedReport,
+      }),
+      { label: `Edited ${key.replace(/_/g, " ")}` }
+    );
+    if (validationErrors[key]) {
+      setValidationErrors((prev) => ({ ...prev, [key]: undefined }));
+    }
+  };
+
+  const handleSyncPreviewArray = (key, rows, meta = {}) => {
+    const label = meta.label || `Updated ${key.replace(/_/g, " ")}`;
+    if (meta.discrete) {
+      const changed = commitDocDiscrete(
+        (prev) => ({
+          formData: { ...prev.formData, [key]: rows },
+          generatedReport: prev.generatedReport
+            ? { ...prev.generatedReport, [key]: rows }
+            : prev.generatedReport,
+        }),
+        { label }
+      );
+      if (changed && meta.toast) {
+        showToast(meta.toast, { onUndo: meta.undoable ? handlePerformUndo : null });
+      }
+    } else {
+      setDocDebounced(
+        (prev) => ({
+          formData: { ...prev.formData, [key]: rows },
+          generatedReport: prev.generatedReport
+            ? { ...prev.generatedReport, [key]: rows }
+            : prev.generatedReport,
+        }),
+        { label }
+      );
+    }
   };
 
   const handleJumpToSection = (sectionId) => {
@@ -1612,7 +1702,14 @@ export default function App() {
             >
               <ReportPreview
                 report={generatedReport}
+                formData={formData}
+                modelCatalog={modelCatalog}
+                modelChoice={effectiveModelChoice}
+                autoFallback={modelPrefs.autoFallback}
+                thinkingLevel={modelPrefs.thinkingLevel}
                 onUpdateField={handleUpdatePreviewField}
+                onSyncField={handleSyncPreviewField}
+                onSyncArray={handleSyncPreviewArray}
                 onDownloadDocx={handleDownloadDocx}
                 onRegenerateDifferent={() =>
                   handleGenerate({ excludeStyleId: generatedReport?.style_id || "" })

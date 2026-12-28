@@ -93,7 +93,7 @@ export const SAMPLE_PROFILES = [
     default_respite: [
       {
         date: "DECEMBER 19, 2026",
-        schedule_details: "Day and night in the house of foster parent.",
+        schedule_details: "Day and night respite care.",
         provider_name: "Riverview Respite Home (Demo)",
         phone: "555-0199",
         address: "420 Example Avenue, Sampletown, AB",
@@ -177,7 +177,7 @@ export const SAMPLE_TODDLER_REPORT = {
   respite_relief: [
     {
       date: "DECEMBER 19, 2026",
-      schedule_details: "Day and night in the house of foster parent.",
+      schedule_details: "Day and night respite care.",
       provider_name: "Riverview Respite Home (Demo)",
       phone: "555-0199",
       address: "420 Example Avenue, Sampletown, AB",

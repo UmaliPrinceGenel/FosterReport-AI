@@ -111,7 +111,7 @@ class TestModelCatalogAndSwitching(unittest.TestCase):
                     result = generate_monthly_narratives(payload)
 
         http_opts = mock_ctor.call_args.kwargs["http_options"]
-        self.assertEqual(http_opts.timeout, 90_000)
+        self.assertEqual(http_opts.timeout, 110_000)
         self.assertEqual(http_opts.retry_options.attempts, 1)
 
         self.assertEqual(mock_client.models.generate_content.call_count, 3)
@@ -204,7 +204,7 @@ class TestModelCatalogAndSwitching(unittest.TestCase):
         expected_map = {
             "low": (types.ThinkingLevel.LOW, 60_000),
             "medium": (types.ThinkingLevel.MEDIUM, 60_000),
-            "high": (types.ThinkingLevel.HIGH, 90_000),
+            "high": (types.ThinkingLevel.HIGH, 110_000),
         }
         for level, (expected_enum, expected_timeout) in expected_map.items():
             mock_client = MagicMock()
@@ -445,6 +445,65 @@ class TestModelCatalogAndSwitching(unittest.TestCase):
 
         self.assertEqual(ctx.exception.status_code, 504)
         self.assertIn("timed out", ctx.exception.message.lower())
+
+    def test_high_timeout_switches_immediately_to_fallback_without_extra_primary_retry(self) -> None:
+        mock_client = MagicMock()
+        mock_client.models.generate_content.side_effect = [
+            TimeoutError("Request timed out"),
+            _make_success_response(),
+        ]
+        payload = GenerateRequest(
+            child_age_stage="3 years / preschooler",
+            hygiene="brushes teeth",
+            default_length="long",
+            model_choice="primary",
+            auto_fallback=True,
+            thinking_level="high",
+        )
+
+        with patch.dict(
+            "os.environ",
+            {
+                "GEMINI_API_KEY": "test-fake-key",
+                "GEMINI_MODEL": "gemini-helium",
+                "GEMINI_MODEL_LABEL": "Gemini Helium",
+                "GEMINI_FALLBACK_MODEL": "gemini-3.5-flash-lite",
+                "GEMINI_FALLBACK_MODEL_LABEL": "Gemini 3.5 Flash-Lite",
+            },
+        ):
+            with patch("app.llm_service.genai.Client", return_value=mock_client) as mock_ctor:
+                with patch("app.llm_service.time.sleep") as mock_sleep:
+                    with self.assertLogs("fosterreport", level="INFO") as log_ctx:
+                        result = generate_monthly_narratives(payload)
+
+        http_opts = mock_ctor.call_args.kwargs["http_options"]
+        self.assertEqual(http_opts.timeout, 110_000)
+        self.assertEqual(http_opts.retry_options.attempts, 1)
+        self.assertEqual(mock_client.models.generate_content.call_count, 2)
+        mock_sleep.assert_not_called()
+        models_called = [
+            c.kwargs["model"] for c in mock_client.models.generate_content.call_args_list
+        ]
+        self.assertEqual(models_called, ["gemini-helium", "gemini-3.5-flash-lite"])
+        self.assertEqual(result.model_used_role, "fallback")
+        self.assertTrue(result.used_fallback_switch)
+        self.assertEqual(result.thinking_level_used, "high")
+
+        joined_logs = "\n".join(log_ctx.output)
+        for token in (
+            "role=",
+            "model_id=",
+            "thinking_level=high",
+            "output_length=long",
+            "attempt=1",
+            "batched=False",
+            "status_code=504",
+            "status_code=200",
+            "elapsed_ms=",
+        ):
+            self.assertIn(token, joined_logs)
+        self.assertNotIn("brushes teeth", joined_logs)
+        self.assertNotIn("test-fake-key", joined_logs)
 
 
 if __name__ == "__main__":

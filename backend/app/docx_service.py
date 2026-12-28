@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 
 from docx import Document
+from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Pt
@@ -58,6 +59,258 @@ def _split_paragraphs(text: str) -> list[str]:
     return [b.strip() for b in blocks if b.strip()]
 
 
+_MONTH_NAMES_UPPER = (
+    "JANUARY",
+    "FEBRUARY",
+    "MARCH",
+    "APRIL",
+    "MAY",
+    "JUNE",
+    "JULY",
+    "AUGUST",
+    "SEPTEMBER",
+    "OCTOBER",
+    "NOVEMBER",
+    "DECEMBER",
+)
+
+_MONTH_ABBR_TO_FULL = {
+    "jan": "JANUARY",
+    "january": "JANUARY",
+    "feb": "FEBRUARY",
+    "february": "FEBRUARY",
+    "mar": "MARCH",
+    "march": "MARCH",
+    "apr": "APRIL",
+    "april": "APRIL",
+    "may": "MAY",
+    "jun": "JUNE",
+    "june": "JUNE",
+    "jul": "JULY",
+    "july": "JULY",
+    "aug": "AUGUST",
+    "august": "AUGUST",
+    "sep": "SEPTEMBER",
+    "sept": "SEPTEMBER",
+    "september": "SEPTEMBER",
+    "oct": "OCTOBER",
+    "october": "OCTOBER",
+    "nov": "NOVEMBER",
+    "november": "NOVEMBER",
+    "dec": "DECEMBER",
+    "december": "DECEMBER",
+}
+
+
+def format_month_upper_date(raw: str) -> str:
+    """Uppercase month name while preserving exact date granularity.
+
+    Examples:
+        'December 2026' -> 'DECEMBER 2026'
+        '2026-12-31' -> 'DECEMBER 31, 2026'
+        'Oct 15, 2026' -> 'OCTOBER 15, 2026'
+    """
+    cleaned = (raw or "").strip()
+    if not cleaned:
+        return ""
+
+    iso_full = re.match(r"^(\d{4})-(\d{1,2})-(\d{1,2})$", cleaned)
+    if iso_full:
+        year, month_s, day_s = iso_full.groups()
+        month_idx = int(month_s) - 1
+        day = int(day_s)
+        if 0 <= month_idx < 12 and 1 <= day <= 31:
+            return f"{_MONTH_NAMES_UPPER[month_idx]} {day}, {year}"
+
+    iso_month = re.match(r"^(\d{4})-(\d{1,2})$", cleaned)
+    if iso_month:
+        year, month_s = iso_month.groups()
+        month_idx = int(month_s) - 1
+        if 0 <= month_idx < 12:
+            return f"{_MONTH_NAMES_UPPER[month_idx]} {year}"
+
+    def _replace_month(match: re.Match[str]) -> str:
+        word = match.group(1)
+        return _MONTH_ABBR_TO_FULL.get(word.lower(), word.upper())
+
+    return re.sub(
+        r"\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b\.?",
+        _replace_month,
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+
+
+def _parse_inline_recursive(
+    src: str,
+    bold: bool,
+    italic: bool,
+    underline: bool,
+    out: list[tuple[str, bool, bool, bool]],
+) -> None:
+    i = 0
+    n = len(src)
+    buf: list[str] = []
+
+    def flush() -> None:
+        if buf:
+            out.append(("".join(buf), bold, italic, underline))
+            buf.clear()
+
+    while i < n:
+        # 1) __underline__ (never matches single _)
+        if src.startswith("__", i):
+            end = src.find("__", i + 2)
+            if end > i + 2:
+                inner = src[i + 2 : end]
+                if not inner.startswith(" ") and not inner.endswith(" "):
+                    flush()
+                    _parse_inline_recursive(inner, bold, italic, True, out)
+                    i = end + 2
+                    continue
+        # 2) ***bold italic***
+        if src.startswith("***", i):
+            end = src.find("***", i + 3)
+            if end > i + 3:
+                inner = src[i + 3 : end]
+                if not inner.startswith(" ") and not inner.endswith(" "):
+                    flush()
+                    _parse_inline_recursive(inner, True, True, underline, out)
+                    i = end + 3
+                    continue
+        # 3) **bold**
+        if src.startswith("**", i):
+            end = src.find("**", i + 2)
+            if end > i + 2:
+                inner = src[i + 2 : end]
+                if not inner.startswith(" ") and not inner.endswith(" "):
+                    flush()
+                    _parse_inline_recursive(inner, True, italic, underline, out)
+                    i = end + 2
+                    continue
+        # 4) *italic*
+        if src[i] == "*":
+            end = src.find("*", i + 1)
+            if end > i + 1:
+                inner = src[i + 1 : end]
+                if not inner.startswith(" ") and not inner.endswith(" "):
+                    flush()
+                    _parse_inline_recursive(inner, bold, True, underline, out)
+                    i = end + 1
+                    continue
+
+        buf.append(src[i])
+        i += 1
+
+    flush()
+
+
+def parse_inline_markdown(
+    text: str,
+    *,
+    base_bold: bool = False,
+    base_italic: bool = False,
+    base_underline: bool = False,
+) -> list[tuple[str, bool, bool, bool]]:
+    """Recursively parse **bold**, *italic*, and __underline__ tokens in any order.
+
+    Returns list of (text, bold, italic, underline).
+    Preserves single underscores (e.g., snake_case_ok) and unmatched delimiters literally.
+    """
+    src = text or ""
+    if not src:
+        return []
+    tokens: list[tuple[str, bool, bool, bool]] = []
+    _parse_inline_recursive(src, base_bold, base_italic, base_underline, tokens)
+    return tokens
+
+
+def _append_run_el(
+    p_el: OxmlElement,
+    text: str,
+    *,
+    bold: bool = False,
+    italic: bool = False,
+    underline: bool = False,
+    font_name: str | None = None,
+    font_size_pt: float | None = None,
+) -> None:
+    lines = text.splitlines() if text else [""]
+    r = OxmlElement("w:r")
+    rPr = OxmlElement("w:rPr")
+    if font_name:
+        rFonts = OxmlElement("w:rFonts")
+        rFonts.set(qn("w:ascii"), font_name)
+        rFonts.set(qn("w:hAnsi"), font_name)
+        rFonts.set(qn("w:cs"), font_name)
+        rPr.append(rFonts)
+    if font_size_pt is not None:
+        sz = OxmlElement("w:sz")
+        sz.set(qn("w:val"), str(int(font_size_pt * 2)))
+        rPr.append(sz)
+    if not bold:
+        b = OxmlElement("w:b")
+        b.set(qn("w:val"), "0")
+        rPr.append(b)
+    else:
+        rPr.append(OxmlElement("w:b"))
+    if not italic:
+        it = OxmlElement("w:i")
+        it.set(qn("w:val"), "0")
+        rPr.append(it)
+    else:
+        rPr.append(OxmlElement("w:i"))
+    if underline:
+        u = OxmlElement("w:u")
+        u.set(qn("w:val"), "single")
+        rPr.append(u)
+    r.append(rPr)
+
+    for idx, line in enumerate(lines):
+        if idx > 0:
+            r.append(OxmlElement("w:br"))
+        t = OxmlElement("w:t")
+        t.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+        t.text = line
+        r.append(t)
+
+    p_el.append(r)
+
+
+def add_formatted_runs(
+    paragraph: Paragraph,
+    text: str,
+    *,
+    base_bold: bool = False,
+    base_italic: bool = False,
+    base_underline: bool = False,
+    font_name: str | None = None,
+    font_size_pt: float | None = None,
+) -> None:
+    """Append real Word runs parsing **bold**, *italic*, and __underline__ in any order."""
+    tokens = parse_inline_markdown(
+        text,
+        base_bold=base_bold,
+        base_italic=base_italic,
+        base_underline=base_underline,
+    )
+    for tok_text, tok_bold, tok_italic, tok_underline in tokens:
+        lines = tok_text.split("\n")
+        for idx, line in enumerate(lines):
+            if idx > 0:
+                paragraph.add_run().add_break()
+            if not line:
+                continue
+            r = paragraph.add_run(line)
+            r.bold = tok_bold
+            r.italic = tok_italic
+            r.underline = True if tok_underline else False
+            if font_name:
+                r.font.name = font_name
+            if font_size_pt is not None:
+                r.font.size = Pt(font_size_pt)
+
+
 def _new_paragraph_el(
     text: str,
     *,
@@ -69,6 +322,7 @@ def _new_paragraph_el(
     space_before_pt: float = 2,
     space_after_pt: float = 4,
     left_indent_twips: int | None = None,
+    parse_markdown: bool = True,
 ) -> OxmlElement:
     p_el = OxmlElement("w:p")
     pPr = OxmlElement("w:pPr")
@@ -85,43 +339,26 @@ def _new_paragraph_el(
     p_el.append(pPr)
 
     if text:
-        # Handle single line breaks inside a paragraph cleanly via <w:br/>
-        lines = text.splitlines()
-        r = OxmlElement("w:r")
-        rPr = OxmlElement("w:rPr")
-        if font_name:
-            rFonts = OxmlElement("w:rFonts")
-            rFonts.set(qn("w:ascii"), font_name)
-            rFonts.set(qn("w:hAnsi"), font_name)
-            rFonts.set(qn("w:cs"), font_name)
-            rPr.append(rFonts)
-        if font_size_pt is not None:
-            sz = OxmlElement("w:sz")
-            sz.set(qn("w:val"), str(int(font_size_pt * 2)))
-            rPr.append(sz)
-        if not bold:
-            b = OxmlElement("w:b")
-            b.set(qn("w:val"), "0")
-            rPr.append(b)
-        else:
-            rPr.append(OxmlElement("w:b"))
-        if italic:
-            rPr.append(OxmlElement("w:i"))
-        if underline:
-            u = OxmlElement("w:u")
-            u.set(qn("w:val"), "single")
-            rPr.append(u)
-        r.append(rPr)
-
-        for idx, line in enumerate(lines):
-            if idx > 0:
-                r.append(OxmlElement("w:br"))
-            t = OxmlElement("w:t")
-            t.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
-            t.text = line
-            r.append(t)
-
-        p_el.append(r)
+        tokens = (
+            parse_inline_markdown(
+                text,
+                base_bold=bold,
+                base_italic=italic,
+                base_underline=underline,
+            )
+            if parse_markdown
+            else [(text, bold, italic, underline)]
+        )
+        for tok_text, tok_bold, tok_italic, tok_underline in tokens:
+            _append_run_el(
+                p_el,
+                tok_text,
+                bold=tok_bold,
+                italic=tok_italic,
+                underline=tok_underline,
+                font_name=font_name,
+                font_size_pt=font_size_pt,
+            )
 
     return p_el
 
@@ -185,49 +422,251 @@ def _insert_narrative_after(
         cursor = new_el
 
 
+def _set_cell_border_edge(tc: OxmlElement, edge: str, val: str, sz: str = "6", color: str = "000000") -> None:
+    tcPr = tc.find(qn("w:tcPr"))
+    if tcPr is None:
+        tcPr = OxmlElement("w:tcPr")
+        tc.insert(0, tcPr)
+    tcBorders = tcPr.find(qn("w:tcBorders"))
+    if tcBorders is None:
+        tcBorders = OxmlElement("w:tcBorders")
+        tcPr.append(tcBorders)
+    existing = tcBorders.find(qn(f"w:{edge}"))
+    if existing is not None:
+        tcBorders.remove(existing)
+    edge_el = OxmlElement(f"w:{edge}")
+    edge_el.set(qn("w:val"), val)
+    if val in ("none", "nil"):
+        edge_el.set(qn("w:sz"), "0")
+        edge_el.set(qn("w:space"), "0")
+        edge_el.set(qn("w:color"), "auto")
+    else:
+        edge_el.set(qn("w:sz"), sz)
+        edge_el.set(qn("w:space"), "0")
+        edge_el.set(qn("w:color"), color)
+    tcBorders.append(edge_el)
+
+
+def _remove_duplicate_report_titles(doc: Document, header_tbl) -> None:
+    """Remove any 'Foster Parent Monthly Report' paragraph outside the slot above Table 0.
+
+    Keeps clean spacing between Table 0 and the main Routines table.
+    """
+    tbl_el = header_tbl._tbl
+    for p_el in list(doc.element.body.findall(qn("w:p"))):
+        txt = "".join(t.text or "" for t in p_el.iter(qn("w:t"))).strip()
+        if _norm(txt) == "foster parent monthly report":
+            # Only preserve if it is immediately before Table 0 (ignoring nothing)
+            if p_el.getnext() is not tbl_el:
+                p_el.getparent().remove(p_el)
+
+    # Also ensure no duplicate exists in headers/footers
+    for section in doc.sections:
+        for container in (section.header, section.footer):
+            if container is None:
+                continue
+            for p_el in list(container._element.findall(qn("w:p"))):
+                txt = "".join(t.text or "" for t in p_el.iter(qn("w:t"))).strip()
+                if _norm(txt) == "foster parent monthly report":
+                    p_el.getparent().remove(p_el)
+
+
+def _ensure_report_title_above_table(doc: Document, header_tbl) -> None:
+    """Ensure exactly ONE centered bold 'Foster Parent Monthly Report' sits above Table 0."""
+    tbl_el = header_tbl._tbl
+    # Remove any duplicate title paragraphs placed after Table 0 (e.g. from the template)
+    _remove_duplicate_report_titles(doc, header_tbl)
+
+    prev = tbl_el.getprevious()
+    while prev is not None and prev.tag == qn("w:p"):
+        txt = "".join(t.text or "" for t in prev.iter(qn("w:t"))).strip()
+        if _norm(txt) == "foster parent monthly report":
+            p_obj = Paragraph(prev, header_tbl._parent)
+            p_obj.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p_obj.clear()
+            r = p_obj.add_run("Foster Parent Monthly Report")
+            r.bold = True
+            r.font.size = Pt(14)
+            return
+        if txt != "":
+            break
+        prev = prev.getprevious()
+
+    title_el = OxmlElement("w:p")
+    pPr = OxmlElement("w:pPr")
+    jc = OxmlElement("w:jc")
+    jc.set(qn("w:val"), "center")
+    pPr.append(jc)
+    spacing = OxmlElement("w:spacing")
+    spacing.set(qn("w:before"), "120")
+    spacing.set(qn("w:after"), "120")
+    pPr.append(spacing)
+    title_el.append(pPr)
+    _append_run_el(
+        title_el,
+        "Foster Parent Monthly Report",
+        bold=True,
+        font_size_pt=14,
+    )
+    tbl_el.addprevious(title_el)
+
+
 def _populate_header_table(doc: Document, report: ExportDocxRequest) -> None:
-    """Populate Table 0 (Month/Year, Child Name, Foster Home, Support/Case Worker)."""
+    """Populate Table 0 matching the reference ENVIROS layout:
+
+    - Centered bold 'Foster Parent Monthly Report' above the table
+    - Row 1 (full width): Month and Year: <MONTH YYYY> (all bold, uppercase month)
+    - Row 2 (full width): Child/Youth Name: <name> (all bold)
+    - Row 3 (full width): Foster Home & Parent(s): <parents> (all bold)
+    - Row 4 (2-column split, no vertical inner divider):
+        left:  Foster Care Support Worker: <name> (all bold)
+        right: Case worker: <name> (all bold)
+    """
     if not doc.tables:
         return
     header_tbl = doc.tables[0]
+    _ensure_report_title_above_table(doc, header_tbl)
+
+    # Ensure crisp black outer/horizontal borders with NO vertical inner divider (insideV=none)
+    tblPr = header_tbl._tbl.find(qn("w:tblPr"))
+    if tblPr is None:
+        tblPr = OxmlElement("w:tblPr")
+        header_tbl._tbl.insert(0, tblPr)
+    old_borders = tblPr.find(qn("w:tblBorders"))
+    if old_borders is not None:
+        tblPr.remove(old_borders)
+    tblBorders = OxmlElement("w:tblBorders")
+    for edge in ("top", "left", "bottom", "right", "insideH"):
+        b = OxmlElement(f"w:{edge}")
+        b.set(qn("w:val"), "single")
+        b.set(qn("w:sz"), "6")
+        b.set(qn("w:space"), "0")
+        b.set(qn("w:color"), "000000")
+        tblBorders.append(b)
+    inside_v = OxmlElement("w:insideV")
+    inside_v.set(qn("w:val"), "none")
+    inside_v.set(qn("w:sz"), "0")
+    inside_v.set(qn("w:space"), "0")
+    inside_v.set(qn("w:color"), "auto")
+    tblBorders.append(inside_v)
+    tblPr.append(tblBorders)
+
+    month_year_upper = format_month_upper_date(report.month_year)
 
     for row in header_tbl.rows:
         p = row.cells[0].paragraphs[0]
         low = _norm(p.text)
 
         if low.startswith("month and year:"):
-            _append_value_to_label_paragraph(p, report.month_year)
-        elif low.startswith("child/youth name:"):
-            _append_value_to_label_paragraph(p, report.child_name)
-        elif low.startswith("foster home & parent(s):"):
-            _append_value_to_label_paragraph(p, report.foster_home_parents)
-        elif "foster care support worker:" in low and "case worker:" in low:
-            # Rebuild with a clean tab stop so Case worker stays horizontally aligned
             p.clear()
-            pPr = p._p.get_or_add_pPr()
-            old_tabs = pPr.find(qn("w:tabs"))
-            if old_tabs is not None:
-                pPr.remove(old_tabs)
-            tabs = OxmlElement("w:tabs")
-            tab = OxmlElement("w:tab")
-            tab.set(qn("w:val"), "left")
-            tab.set(qn("w:pos"), "5400")  # ~3.75 in across the 7.0 in table
-            tabs.append(tab)
-            pPr.append(tabs)
+            r_lbl = p.add_run("Month and Year:")
+            r_lbl.bold = True
+            if month_year_upper:
+                add_formatted_runs(p, f" {month_year_upper}", base_bold=True)
+        elif low.startswith("child/youth name:"):
+            p.clear()
+            child_val = report.child_name.strip()
+            r_lbl = p.add_run("Child/Youth Name:")
+            r_lbl.bold = True
+            if child_val:
+                add_formatted_runs(p, f" {child_val}", base_bold=True)
+        elif low.startswith("foster home & parent(s):"):
+            p.clear()
+            home_val = report.foster_home_parents.strip()
+            r_lbl = p.add_run("Foster Home & Parent(s):")
+            r_lbl.bold = True
+            if home_val:
+                add_formatted_runs(p, f" {home_val}", base_bold=True)
+        elif "foster care support worker:" in low and "case worker:" in low:
+            tr = row._tr
+            tcs = tr.findall(qn("w:tc"))
+            if len(tcs) >= 2:
+                left_tc, right_tc = tcs[0], tcs[1]
+            else:
+                # Split single cell into 2 equal-width cells inside the same row
+                single_tc = tcs[0]
+                old_tcPr = single_tc.find(qn("w:tcPr"))
+                total_w = 10080  # ~7.0 in fallback
+                if old_tcPr is not None:
+                    tcW = old_tcPr.find(qn("w:tcW"))
+                    if tcW is not None and tcW.get(qn("w:w")):
+                        try:
+                            total_w = int(tcW.get(qn("w:w")))
+                        except ValueError:
+                            total_w = 10080
+                left_w = total_w // 2
+                right_w = total_w - left_w
 
-            r_sw_label = p.add_run("Foster Care Support Worker: ")
-            r_sw_label.bold = True
-            if report.support_worker.strip():
-                r_sw_val = p.add_run(report.support_worker.strip())
-                r_sw_val.bold = False
+                left_tc = OxmlElement("w:tc")
+                left_tcPr = OxmlElement("w:tcPr")
+                l_tcW = OxmlElement("w:tcW")
+                l_tcW.set(qn("w:w"), str(left_w))
+                l_tcW.set(qn("w:type"), "dxa")
+                left_tcPr.append(l_tcW)
+                left_tc.append(left_tcPr)
+                left_tc.append(OxmlElement("w:p"))
 
-            p.add_run("\t")
+                right_tc = OxmlElement("w:tc")
+                right_tcPr = OxmlElement("w:tcPr")
+                r_tcW = OxmlElement("w:tcW")
+                r_tcW.set(qn("w:w"), str(right_w))
+                r_tcW.set(qn("w:type"), "dxa")
+                right_tcPr.append(r_tcW)
+                right_tc.append(right_tcPr)
+                right_tc.append(OxmlElement("w:p"))
 
-            r_cw_label = p.add_run("Case worker: ")
-            r_cw_label.bold = True
-            if report.case_worker.strip():
-                r_cw_val = p.add_run(report.case_worker.strip())
-                r_cw_val.bold = False
+                # Update tblGrid so Word/LibreOffice honor the 2-column split
+                tblGrid = header_tbl._tbl.find(qn("w:tblGrid"))
+                if tblGrid is not None:
+                    existing_cols = tblGrid.findall(qn("w:gridCol"))
+                    if len(existing_cols) == 1:
+                        tblGrid.remove(existing_cols[0])
+                        gc1 = OxmlElement("w:gridCol")
+                        gc1.set(qn("w:w"), str(left_w))
+                        gc2 = OxmlElement("w:gridCol")
+                        gc2.set(qn("w:w"), str(right_w))
+                        tblGrid.append(gc1)
+                        tblGrid.append(gc2)
+                        # Make rows 1–3 span both grid columns cleanly
+                        for other_row in header_tbl.rows:
+                            if other_row._tr is tr:
+                                continue
+                            other_tcs = other_row._tr.findall(qn("w:tc"))
+                            if len(other_tcs) == 1:
+                                otcPr = other_tcs[0].find(qn("w:tcPr"))
+                                if otcPr is None:
+                                    otcPr = OxmlElement("w:tcPr")
+                                    other_tcs[0].insert(0, otcPr)
+                                gs = otcPr.find(qn("w:gridSpan"))
+                                if gs is None:
+                                    gs = OxmlElement("w:gridSpan")
+                                    otcPr.append(gs)
+                                gs.set(qn("w:val"), "2")
+
+                single_tc.addprevious(left_tc)
+                single_tc.addprevious(right_tc)
+                tr.remove(single_tc)
+
+            # Remove vertical inner divider border between left & right cells
+            _set_cell_border_edge(left_tc, "right", "none")
+            _set_cell_border_edge(right_tc, "left", "none")
+
+            sw_val = report.support_worker.strip()
+            cw_val = report.case_worker.strip()
+
+            p_left = Paragraph(left_tc.find(qn("w:p")), header_tbl._parent)
+            p_left.clear()
+            r_left_lbl = p_left.add_run("Foster Care Support Worker:")
+            r_left_lbl.bold = True
+            if sw_val:
+                add_formatted_runs(p_left, f" {sw_val}", base_bold=True)
+
+            p_right = Paragraph(right_tc.find(qn("w:p")), header_tbl._parent)
+            p_right.clear()
+            r_right_lbl = p_right.add_run("Case worker:")
+            r_right_lbl.bold = True
+            if cw_val:
+                add_formatted_runs(p_right, f" {cw_val}", base_bold=True)
 
 
 def _set_cell_text(cell, text: str, *, font_name: str = "Garamond", font_size_pt: float | None = None) -> None:
@@ -241,17 +680,14 @@ def _set_cell_text(cell, text: str, *, font_name: str = "Garamond", font_size_pt
     if not cleaned:
         return
 
-    lines = cleaned.splitlines()
-    for idx, line in enumerate(lines):
-        if idx > 0:
-            p.add_run().add_break()
-        r = p.add_run(line)
-        r.bold = False
-        r.italic = False
-        if font_name:
-            r.font.name = font_name
-        if font_size_pt is not None:
-            r.font.size = Pt(font_size_pt)
+    add_formatted_runs(
+        p,
+        cleaned,
+        base_bold=False,
+        base_italic=False,
+        font_name=font_name,
+        font_size_pt=font_size_pt,
+    )
 
 
 def _unique_row_cells(row) -> list:
@@ -462,26 +898,16 @@ def _new_label_value_paragraph_el(
     r_lbl.append(t_lbl)
     p_el.append(r_lbl)
 
-    # Value run (normal, non-bold, non-italic)
+    # Value run (supports inline ** / * / __ markdown)
     if cleaned_val:
-        lines = cleaned_val.splitlines()
-        r_val = OxmlElement("w:r")
-        rPr_val = OxmlElement("w:rPr")
-        b0 = OxmlElement("w:b")
-        b0.set(qn("w:val"), "0")
-        rPr_val.append(b0)
-        i0 = OxmlElement("w:i")
-        i0.set(qn("w:val"), "0")
-        rPr_val.append(i0)
-        r_val.append(rPr_val)
-        for idx, line in enumerate(lines):
-            if idx > 0:
-                r_val.append(OxmlElement("w:br"))
-            t_val = OxmlElement("w:t")
-            t_val.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
-            t_val.text = line
-            r_val.append(t_val)
-        p_el.append(r_val)
+        for tok_text, tok_bold, tok_italic, tok_underline in parse_inline_markdown(cleaned_val):
+            _append_run_el(
+                p_el,
+                tok_text,
+                bold=tok_bold,
+                italic=tok_italic,
+                underline=tok_underline,
+            )
 
     return p_el
 
@@ -669,27 +1095,49 @@ def _populate_main_table(doc: Document, report: ExportDocxRequest) -> None:
         elif heading_low.startswith("respite/relief"):
             _populate_respite_cell(cell, report.respite_relief)
 
-        # R[11]: Footer (Date, Foster Parent(s), Signature kept blank)
+        # R[11]: Footer (Date, Foster Parent(s), Signature — all bold + italic + underlined)
         elif heading_low.startswith("date:") and any(
             _norm(p.text).startswith("foster parent(s):") for p in cell.paragraphs
         ):
-            report_date_val = (report.report_date or "").strip() or (report.month_year or "").strip()
+            raw_date = (report.report_date or "").strip() or (report.month_year or "").strip()
+            report_date_upper = format_month_upper_date(raw_date)
+            parents_val = (report.foster_parents_signature_names or "").strip()
             for p in cell.paragraphs:
                 low = _norm(p.text)
                 if low.startswith("date:"):
                     p.clear()
-                    rl = p.add_run("Date:  ")
+                    rl = p.add_run("Date:")
                     rl.bold = True
                     rl.italic = True
                     rl.underline = True
-                    if report_date_val:
-                        rv = p.add_run(report_date_val)
-                        rv.bold = False
-                        rv.italic = False
-                        rv.underline = False
+                    if report_date_upper:
+                        add_formatted_runs(
+                            p,
+                            f" {report_date_upper}",
+                            base_bold=True,
+                            base_italic=True,
+                            base_underline=True,
+                        )
                 elif low.startswith("foster parent(s):"):
-                    _append_value_to_label_paragraph(p, report.foster_parents_signature_names)
-                # `Signature:` intentionally untouched
+                    p.clear()
+                    rl = p.add_run("Foster Parent(s):")
+                    rl.bold = True
+                    rl.italic = True
+                    rl.underline = True
+                    if parents_val:
+                        add_formatted_runs(
+                            p,
+                            f" {parents_val}",
+                            base_bold=True,
+                            base_italic=True,
+                            base_underline=True,
+                        )
+                elif low.startswith("signature:"):
+                    p.clear()
+                    r = p.add_run("Signature:")
+                    r.bold = True
+                    r.italic = True
+                    r.underline = True
 
 
 def render_report_docx(report: ExportDocxRequest) -> BytesIO:

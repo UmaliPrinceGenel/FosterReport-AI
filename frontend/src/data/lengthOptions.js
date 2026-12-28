@@ -28,8 +28,8 @@ export const LENGTH_OPTIONS = [
   {
     id: "medium",
     label: "Medium",
-    badge: "~75–120 words · 1 paragraph",
-    range: "1 paragraph, 4–6 sentences (~75–120 words)",
+    badge: "~100–155 words · 1 paragraph",
+    range: "1 paragraph, 5–7 sentences (~100–155 words)",
     description:
       "Balanced detail with smooth transitions and caregiver context strictly grounded in your note.",
     sampleParagraphs: [
@@ -39,8 +39,8 @@ export const LENGTH_OPTIONS = [
   {
     id: "long",
     label: "Long",
-    badge: "~140–220 words · 2 paragraphs",
-    range: "2 paragraphs, 6–10 sentences (~140–220 words)",
+    badge: "~190–280 words · 2 paragraphs",
+    range: "2 paragraphs, 8–12 sentences (~190–280 words)",
     description:
       "Thorough, reflective narrative expanding thoughtfully on routine consistency and support — anchored strictly to stated facts.",
     sampleParagraphs: [

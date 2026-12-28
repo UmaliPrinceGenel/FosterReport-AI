@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, RefreshCw, X } from "lucide-react";
 
 const EXIT_DURATION_MS = 260;
-const RETRYABLE_RE = /503|429|high demand|temporarily|timeout|network|could not reach/i;
+const RETRYABLE_RE = /503|504|429|high demand|temporarily|timeout|timed out|network|could not reach/i;
+const SWITCHABLE_RE = /503|504|429|high demand|temporarily|rate limit|timeout|timed out/i;
 
 export default function ErrorBanner({
   error,
@@ -103,9 +104,7 @@ export default function ErrorBanner({
 
   const duration = error.message.length > 90 ? 10000 : 8000;
   const showRetry = Boolean(onRetry && RETRYABLE_RE.test(error.message));
-  const showSwitch = Boolean(
-    onSwitchAndRetry && /503|429|high demand|temporarily|rate limit/i.test(error.message)
-  );
+  const showSwitch = Boolean(onSwitchAndRetry && SWITCHABLE_RE.test(error.message));
 
   return (
     <div

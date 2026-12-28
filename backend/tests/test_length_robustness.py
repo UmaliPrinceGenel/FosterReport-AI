@@ -34,8 +34,8 @@ class TestOutputLengthControls(unittest.TestCase):
     def test_global_short_medium_long_on_30_word_note_uncapped(self) -> None:
         for mode, expected_marker in (
             ("short", "[LENGTH_TARGET: SHORT — 1–2 crisp sentences"),
-            ("medium", "[LENGTH_TARGET: MEDIUM — 1 cohesive paragraph, 4–6 sentences"),
-            ("long", "[LENGTH_TARGET: LONG — 2 well-developed paragraphs, 6–10 sentences"),
+            ("medium", "[LENGTH_TARGET: MEDIUM — 1 cohesive paragraph, 5–7 sentences (~100–155 words)"),
+            ("long", "[LENGTH_TARGET: LONG — 2 well-developed paragraphs, 8–12 sentences (~190–280 words)"),
         ):
             payload = GenerateRequest(
                 child_age_stage="3 years / preschooler",
@@ -72,6 +72,7 @@ class TestOutputLengthControls(unittest.TestCase):
         self.assertIn("2–3 sentences max (~35–60 words)", directive)
         self.assertIn("STRICT GROUNDING", directive)
         self.assertNotIn("140–220", directive)
+        self.assertNotIn("190–280", directive)
         self.assertNotIn("2 well-developed paragraphs", directive)
         self.assertNotIn("developmental framing", directive)
 
